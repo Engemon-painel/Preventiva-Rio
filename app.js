@@ -202,6 +202,8 @@
         fim: rs.map(r => r.fim).filter(Boolean).sort().pop() || "",
         validacao: (rs.find(r => r.validacao) || {}).validacao || "",
         execucao: (rs.find(r => r.execucao) || {}).execucao || "",
+        executores: (rs.find(r => r.executores) || {}).executores || "",
+        executores_pend: (rs.find(r => r.executores_pend) || {}).executores_pend || "",
         equip_cad: +((rs.find(r => +r.equip_cad > 0) || {}).equip_cad || 0),
         equip_fin: +((rs.find(r => +r.equip_cad > 0) || {}).equip_fin || 0),
         status: (rs.find(r => r.status) || {}).status || ""
@@ -367,22 +369,31 @@
     $$("#kpis .kpi[data-sit]").forEach(el => el.addEventListener("click", () => { F.sit = F.sit === el.dataset.sit ? "" : el.dataset.sit; $("#f-sit").value = F.sit; desenhar(); }));
 
     resumoPor("#tab-tec", rows, "tecnico", "Técnico", v => { F.tec = F.tec === v ? "" : v; $("#f-tec").value = F.tec; desenhar(); });
+    desenharExecutores(rows);
     resumoPor("#tab-site", rows, "site", "Site", v => { F.site = F.site === v ? "" : v; $("#f-site").value = F.site; desenhar(); }, true);
 
-    // barras por dia (empilhadas por situação)
+    // ALTERADO: dia a dia — sites planejados em cada DATA da base, com os equipamentos do inventário do site
+    // (ex.: RJOGS · 3/10 = 3 equipamentos executados de 10 do inventário). Cor = situação do site no ciclo.
+    const sitesUn = {};
+    porSite(rows).forEach(u => { sitesUn[kSite(u.site)] = u; });
     const porDia = {};
-    rows.forEach(r => { if (!r.data) return; (porDia[r.data] = porDia[r.data] || []).push(r); });
+    rows.forEach(r => { if (!r.data) return; const k = kSite(r.site); (porDia[r.data] = porDia[r.data] || {})[k] = sitesUn[k] || r; });
     const dias = Object.keys(porDia).sort();
-    const max = Math.max(1, ...dias.map(d => contar(porDia[d]).total));
-    const cor = { "Finalizada": "var(--fin)", "Parcial": "#f59e0b", "Em andamento": "var(--and)", "A fazer": "#94a3b8", "Atrasada": "var(--atr)" };
     $("#barras-dia").innerHTML = dias.length ? dias.map(d => {
-      const rs = porDia[d], cc = contar(rs);
-      const seg = [["Finalizada", cc.fin], ["Parcial", cc.par], ["Em andamento", cc.and], ["Atrasada", cc.atr], ["A fazer", cc.fazer]].filter(x => x[1])
-        .map(x => `<i style="height:${x[1] / cc.total * 100}%;background:${cor[x[0]]}" title="${x[0]}: ${x[1]}"></i>`).join("");
+      const us = Object.values(porDia[d]).sort((a, b) => String(a.site).localeCompare(String(b.site)));
+      const eq = us.reduce((t, u) => t + (u.equip_cad || 0), 0);
+      const fin = us.filter(u => u.sit === "Finalizada").length;
       const wd = SEMANA[new Date(d + "T12:00:00").getDay()];
-      return `<div class="bd${d === hojeIso() ? " hoje" : ""}" data-dia="${d}" title="${dataBr(d)} (${wd}) — ${cc.total} site(s) planejados, ${cc.fin} com 100%"><span class="num">${cc.fin}/${cc.total}</span><div class="pilha" style="height:${cc.total / max * 100}%">${seg}</div><span class="dia">${d.slice(8)}</span></div>`;
+      const chips = us.map(u => {
+        const tit = `${u.site} — ${u.sit}` + (u.equip_cad ? ` · ${u.equip_fin}/${u.equip_cad} equipamentos executados` : "") + (u.equip_faltando ? `\nFaltam: ${u.equip_faltando}` : "");
+        return `<div class="dd-site ${CLS_SIT[u.sit] || ""}" title="${esc(tit)}"><b>${esc(u.site)}</b><span>${u.equip_cad ? `${u.equip_fin}/${u.equip_cad} eq.` : "—"}</span></div>`;
+      }).join("");
+      return `<div class="dd${d === hojeIso() ? " hoje" : ""}" data-dia="${d}">
+        <div class="dd-cab"><b>${d.slice(8)}/${d.slice(5, 7)}</b> <small>${wd}</small></div>
+        <div class="dd-res">${us.length} site(s) · ${eq} eq. · <span style="color:var(--fin)">${fin} 100%</span></div>
+        ${chips}</div>`;
     }).join("") : `<p class="nota">Nada planejado com esses filtros.</p>`;
-    $$("#barras-dia .bd").forEach(el => el.addEventListener("click", () => { DIA_SEL = el.dataset.dia; irPara("agenda"); }));
+    $$("#barras-dia .dd-cab").forEach(el => el.addEventListener("click", () => { DIA_SEL = el.parentNode.dataset.dia; irPara("agenda"); }));
   }
 
   function resumoPor(sel, rows, campo, rotulo, aoClicar, comUf) {
@@ -403,6 +414,47 @@
       const col = th.dataset.col; ORD[sel] = { col, dir: o.col === col ? -o.dir : (col === "k" ? 1 : -1) }; desenhar();
     }));
     el.querySelectorAll("tbody tr").forEach(tr => tr.addEventListener("click", () => aoClicar(tr.dataset.k)));
+  }
+
+  // ---------------------------------------------------------------- por executor (quem executou na validação)
+  // "JOAO DA SILVA (5) ; MARIA (3)" -> [["JOAO DA SILVA", 5], ["MARIA", 3]]
+  const lerExec = t => String(t || "").split(";").map(x => x.trim()).filter(Boolean).map(x => {
+    const m = x.match(/^(.*?)\s*\((\d+)\)$/); return m ? [m[1].trim(), +m[2]] : [x, 0];
+  });
+  const nomeBonito = n => n.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+  function desenharExecutores(rows) {
+    const el = $("#tab-exec"); if (!el) return;
+    const us = porSite(rows), g = {};
+    const pega = n => (g[n] = g[n] || { n, sites: new Set(), eq: 0, s100: new Set(), falta: new Set(), faltaEq: 0 });
+    us.forEach(u => {
+      lerExec(u.executores).forEach(([n, q]) => {
+        const x = pega(n); x.sites.add(u.site); x.eq += q;
+        if (u.sit === "Finalizada") x.s100.add(u.site);
+        // visitou o site (finalizou algum equipamento) mas o site ainda não está 100% pelo inventário
+        else if (u.equip_cad > 0 && u.equip_fin < u.equip_cad) { x.falta.add(u.site); x.faltaEq += u.equip_cad - u.equip_fin; }
+      });
+    });
+    let lin = Object.values(g);
+    const semDados = !us.some(u => u.executores || u.executores_pend);
+    $("#nota-exec").textContent = semDados ? "A base ainda não tem a coluna Executores — atualize as consultas no Excel e suba a base de novo." :
+      "Produtividade do que já foi executado: equipamentos Finalizados na validação no ciclo (Data Fim), pela coluna Executor. Um site com mais de um executor conta para cada um.";
+    const o = ORD["#tab-exec"] || { col: "eq", dir: -1 };
+    const media = x => x.sites.size ? x.eq / x.sites.size : 0;
+    const v = x => o.col === "n" ? x.n : o.col === "sites" ? x.sites.size : o.col === "s100" ? x.s100.size : o.col === "med" ? media(x) : o.col === "falta" ? x.falta.size : x.eq;
+    if (o.col === "part") o.col = "eq";
+    lin.sort((a, b) => { const p = v(a), q = v(b); return (typeof p === "string" ? p.localeCompare(q, "pt-BR") : p - q) * o.dir || a.n.localeCompare(b.n, "pt-BR"); });
+    // só o que JÁ FOI EXECUTADO (finalizado na validação no ciclo)
+    const cols = [["n", "Executor"], ["sites", "Sites executados"], ["eq", "Equip. executados"], ["med", "Equip. por site"], ["s100", "Sites 100%"], ["falta", "Visitou e ainda falta equip."], ["part", "% do total"]];
+    const tot = { sites: new Set(), eq: 0, s100: new Set(), falta: new Set() };
+    lin.forEach(x => { x.sites.forEach(s => tot.sites.add(s)); tot.eq += x.eq; x.s100.forEach(s => tot.s100.add(s)); x.falta.forEach(s => tot.falta.add(s)); });
+    const f1 = n => n.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+    el.innerHTML = `<thead><tr>${cols.map(c => `<th data-col="${c[0]}" class="${c[0] === "n" ? "" : "n"}">${c[1]}${o.col === c[0] ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
+      (lin.length ? lin.map(x => `<tr title="${esc(Array.from(x.sites).join(", "))}"><td>${esc(nomeBonito(x.n))}</td><td class="n">${x.sites.size}</td><td class="n"><b>${x.eq}</b></td><td class="n">${f1(media(x))}</td><td class="n" style="color:var(--fin)">${x.s100.size || ""}</td><td class="n" style="color:#b45309" title="${esc(Array.from(x.falta).join(", "))}">${x.falta.size ? `${x.falta.size} site(s) · faltam ${x.faltaEq} equip.` : ""}</td><td><div class="barra"><div class="fundo"><i style="width:${Math.min(100, pct(x.eq, tot.eq) * 3)}%;background:var(--pri)"></i></div><b>${fmtPct(pct(x.eq, tot.eq))}</b></div></td></tr>`).join("")
+        : `<tr><td colspan="7" class="nota">Nenhum executor com esses filtros.</td></tr>`) +
+      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.sites.size}</td><td class="n">${tot.eq}</td><td class="n">${f1(tot.sites.size ? tot.eq / tot.sites.size : 0)}</td><td class="n">${tot.s100.size}</td><td class="n">${tot.falta.size} site(s)</td><td></td></tr></tfoot>`;
+    el.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+      const col = th.dataset.col; ORD["#tab-exec"] = { col, dir: o.col === col ? -o.dir : (col === "n" ? 1 : -1) }; desenhar();
+    }));
   }
 
   function diasDoMes(mes) {
@@ -511,7 +563,8 @@
     ["equipamento", h => h === "equipamento"], ["status", h => h === "status"], ["executor", h => h === "executor"],
     ["validacao", h => h === "validacao"], ["justificativas", h => h === "justificativas" || h === "justificativa"],
     ["execucao", h => h === "execucao"], ["equip_cad", h => h === "equip. cadastrados"], ["equip_fin", h => h === "equip. finalizados"],
-    ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"]
+    ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"],
+    ["executores", h => h === "executores"], ["executores_pend", h => h === "executores pendentes"]
   ];
   const DATAS = ["data", "inicio", "fim"];
   function paraIso(v) {
