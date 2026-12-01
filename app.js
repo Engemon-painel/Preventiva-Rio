@@ -574,7 +574,14 @@
       `Vai substituir as <b>${jaTem}</b> linhas de <b>${esc(mesRot(mes))}</b> que já estão no sistema.` +
       (foraMes ? `<br><span class="tag">fora do mês</span>${foraMes} linha(s) com data fora de ${esc(mesRot(mes))} (ex.: pendentes do ciclo) — entram na base e aparecem na Agenda em "Fora do calendário".` : "") +
       (ufsEstranhas.length ? `<br><span class="tag alerta">atenção</span>UF estranha: ${ufsEstranhas.map(u => `"${esc(u)}"`).join(", ")} (vai como está).` : "") +
-      (r.faltam.length ? `<br><span class="tag">faltam colunas</span>${r.faltam.join(", ")}` : "");
+      (r.faltam.length ? `<br><span class="tag">faltam colunas</span>${r.faltam.join(", ")}` : "") +
+      // conferência da coluna Execução (inventário x validação)
+      (() => {
+        if (r.faltam.indexOf("execucao") >= 0) return `<br><span class="tag alerta">sem coluna Execução</span>a aba não tem a coluna "Execução" — o painel não vai saber quais sites estão 100%.`;
+        const comEx = r.regs.filter(x => x.execucao).length;
+        const cont = {}; r.regs.forEach(x => { if (x.execucao) { const k = x.execucao.indexOf("Divergente") === 0 ? "Divergente" : x.execucao; cont[k] = (cont[k] || 0) + 1; } });
+        return `<br>Execução preenchida em <b>${comEx}</b> de ${r.regs.length} linhas` + (comEx ? ": " + Object.keys(cont).map(k => `${esc(k)} ${cont[k]}`).join(" · ") : ` <span class="tag alerta">vazia</span> — atualize a aba Dezembro no Excel (Dados → Atualizar tudo) e salve antes de subir.`);
+      })();
     $("#bt-subir").disabled = !r.regs.length;
   }
   $("#bt-subir").addEventListener("click", async () => {
