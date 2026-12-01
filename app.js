@@ -48,7 +48,7 @@
   // ---------------------------------------------------------------- estado
   let EU = null, PREV = [], USUARIOS = [];
   const F = { mes: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
-  let TELA = "painel", DIA_SEL = "";
+  let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null;
   const ORD = {};   // ordenação de cada tabela { col, dir }
 
   // situação da preventiva: Finalizada · Em andamento · Atrasada (data já passou) · A fazer
@@ -141,6 +141,7 @@
     const doMes = PREV.filter(r => r.mes === F.mes);
     const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
     opcoes("#f-ciclo", uniq("ciclo"), "Todos");
+    if (CICLO_AUTO !== F.mes) { CICLO_AUTO = F.mes; F.ciclo = cicloAtual(doMes); }
     opcoes("#f-tec", uniq("tecnico"), "Todos");
     opcoes("#f-site", uniq("site"), "Todos");
     opcoes("#f-uf", uniq("uf"), "Todas");
@@ -197,6 +198,36 @@
   let GRAF_ACUM = null;
   const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : /^\d{4}-\d{2}-\d{2}/.test(r.inicio) ? r.inicio : r.data || "").slice(0, 10);
   function addDia(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  // "16-NOV À 15-DEZ" -> { ini: "2026-11-16", fim: "2026-12-15" } (o ano vem das datas das linhas do ciclo)
+  const SIG = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
+  function janelaCiclo(ciclo, rows) {
+    const m = semAc(ciclo).toUpperCase().match(/(\d{1,2})-([A-Z]{3}).*?(\d{1,2})-([A-Z]{3})/);
+    if (!m) return null;
+    const mi = SIG.indexOf(m[2]), mf = SIG.indexOf(m[4]);
+    if (mi < 0 || mf < 0) return null;
+    const ds = rows.filter(r => r.ciclo === ciclo && /^\d{4}-\d{2}/.test(r.data)).map(r => r.data).sort();
+    let ano = ds.length ? +ds[ds.length - 1].slice(0, 4) : new Date().getFullYear();
+    if (ds.length && +ds[ds.length - 1].slice(5, 7) - 1 !== mf) ano = +ds[ds.length - 1].slice(0, 4) + (mf < mi ? 1 : 0);
+    const anoIni = mf < mi ? ano - 1 : ano;
+    const z = n => String(n).padStart(2, "0");
+    return { ini: anoIni + "-" + z(mi + 1) + "-" + z(+m[1]), fim: ano + "-" + z(mf + 1) + "-" + z(+m[3]) };
+  }
+  // ciclo de ontem (D-1) entre os ciclos da base: é o que o painel abre selecionado
+  function cicloAtual(rows) {
+    const ontem = addDia(hojeIso(), -1);
+    const cs = Array.from(new Set(rows.map(r => r.ciclo).filter(Boolean)));
+    return cs.find(c => { const j = janelaCiclo(c, rows); return j && j.ini <= ontem && ontem <= j.fim; }) || "";
+  }
+
+  // Feriados que não contam como dia útil (mesma lista do painel do ESER — edite conforme o calendário)
+  const FERIADOS = [
+    "2026-01-01", "2026-02-16", "2026-02-17", "2026-04-03", "2026-04-21", "2026-05-01",
+    "2026-06-04", "2026-09-07", "2026-10-12", "2026-11-02", "2026-11-15", "2026-11-20", "2026-12-25",
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-26", "2027-04-21", "2027-05-01",
+    "2027-05-27", "2027-09-07", "2027-10-12", "2027-11-02", "2027-11-15", "2027-11-20", "2027-12-25"
+  ];
+  const diaUtil = d => { const w = new Date(d + "T12:00:00").getDay(); return w !== 0 && w !== 6 && FERIADOS.indexOf(d) < 0; };
+
   function desenharAcumulado(rows) {
     const ontem = addDia(hojeIso(), -1);
     const datas = rows.map(r => r.data).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
@@ -209,21 +240,25 @@
     const pendD1 = rows.filter(r => r.data && r.data <= ontem && r.sit !== "Finalizada").length;
     const ader = metaD1 ? realD1 / metaD1 * 100 : 0, entrega = planejado ? realD1 / planejado * 100 : 0;
     const saldo = realD1 - metaD1;
-    const ini = datas[0] || (F.mes + "-01"), fim = datas[datas.length - 1] || ini;
+    // com um ciclo escolhido, o eixo vai do 1º ao último dia do ciclo (ex.: 16/11 a 15/12)
+    const jan = F.ciclo ? janelaCiclo(F.ciclo, PREV.filter(r => r.mes === F.mes)) : null;
+    const ini = jan ? (datas[0] && datas[0] < jan.ini ? datas[0] : jan.ini) : (datas[0] || (F.mes + "-01"));
+    const fim = jan ? (datas.length && datas[datas.length - 1] > jan.fim ? datas[datas.length - 1] : jan.fim) : (datas[datas.length - 1] || ini);
     const dias = []; for (let d = ini; d <= fim && dias.length < 400; d = addDia(d, 1)) dias.push(d);
-    const diasPlan = Array.from(new Set(datas));
-    const decorridos = diasPlan.filter(d => d <= ontem).length, restantes = diasPlan.length - decorridos;
+    // dias úteis (seg a sex) da janela: decorridos até ontem / restantes
+    const uteis = dias.filter(diaUtil);
+    const decorridos = uteis.filter(d => d <= ontem).length, restantes = uteis.length - decorridos;
     const cor = p => p >= 100 ? "var(--fin)" : p >= 95 ? "#d97706" : "var(--atr)";
     const p2 = v => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
     $("#kpis-d1").innerHTML = `
       <div class="kpi"><div class="k-rot">📋 Planejado</div><div class="k-val">${fmtN(planejado)}</div>
-        <div class="k-sub">${dataBr(ini).slice(0, 5)} a ${dataBr(fim).slice(0, 5)}${F.ciclo ? " · ciclo " + esc(F.ciclo) : ""}</div></div>
+        <div class="k-sub">${F.ciclo ? "ciclo " + esc(F.ciclo) : "todos os ciclos"} · ${dataBr(ini).slice(0, 5)} a ${dataBr(fim).slice(0, 5)}</div></div>
       <div class="kpi fin"><div class="k-rot">✅ Realizado / Meta D-1</div>
         <div class="k-val"><span style="color:var(--fin)">${fmtN(realD1)}</span> <span style="color:#cbd5e1">|</span> ${fmtN(metaD1)}</div>
         <div class="k-sub">Entrega D-1 <b style="color:${cor(ader)}">${p2(entrega)}</b> · Planejado D-1 <b>${p2(planejado ? metaD1 / planejado * 100 : 0)}</b></div></div>
-      <div class="kpi"><div class="k-rot">📅 Dias com planejamento (D-1)</div>
+      <div class="kpi"><div class="k-rot">📅 Dias úteis (D-1)</div>
         <div class="k-val">${decorridos} <small class="k-sub">decorridos</small> / ${restantes} <small class="k-sub">${restantes === 1 ? "restante" : "restantes"}</small></div>
-        <div class="k-sub">${p2(diasPlan.length ? decorridos / diasPlan.length * 100 : 0)} dos dias</div></div>
+        <div class="k-sub">${uteis.length} dias úteis ${jan ? "no ciclo" : ""} (seg a sex, sem feriados) · ${p2(uteis.length ? decorridos / uteis.length * 100 : 0)} decorridos</div></div>
       <div class="kpi" style="border-left-color:${cor(ader)}"><div class="k-rot">📈 Aderência</div>
         <div class="k-val" style="color:${cor(ader)}">${p2(ader)}</div>
         <div class="k-sub" style="color:${cor(ader)}">${ader >= 100 ? "▲ meta batida" : ader >= 95 ? "● 2º patamar (≥95%)" : "▼ abaixo de 95%"} · saldo ${(saldo > 0 ? "+" : "") + fmtN(saldo)}</div>
