@@ -203,6 +203,7 @@
         validacao: (rs.find(r => r.validacao) || {}).validacao || "",
         execucao: (rs.find(r => r.execucao) || {}).execucao || "",
         executores: (rs.find(r => r.executores) || {}).executores || "",
+        data_conclusao: (rs.find(r => r.data_conclusao) || {}).data_conclusao || "",
         executores_pend: (rs.find(r => r.executores_pend) || {}).executores_pend || "",
         equip_cad: +((rs.find(r => +r.equip_cad > 0) || {}).equip_cad || 0),
         equip_fin: +((rs.find(r => +r.equip_cad > 0) || {}).equip_fin || 0),
@@ -234,8 +235,9 @@
   // Planejado acumulado = preventivas com DATA planejada até o dia.
   // Realizado acumulado = Finalizadas pela DATA FIM da validação (sem Data Fim: usa a DATA planejada).
   // D-1 = até ontem: Meta D-1 = planejado até ontem; Realizado D-1 = finalizadas com Data Fim até ontem.
-  let GRAF_ACUM = null;
-  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : r.data || "").slice(0, 10);
+  let GRAF_ACUM = null, GRAF_DIA = null;
+  // dia em que o site ficou 100%: Data conclusão do inventário; senão a Data Fim; senão a DATA planejada
+  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.data_conclusao) ? r.data_conclusao : /^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : r.data || "").slice(0, 10);
   function addDia(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   // "16-NOV À 15-DEZ" -> { ini: "2026-11-16", fim: "2026-12-15" } (o ano vem das datas das linhas do ciclo)
   const SIG = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
@@ -372,28 +374,65 @@
     desenharExecutores(rows);
     resumoPor("#tab-site", rows, "site", "Site", v => { F.site = F.site === v ? "" : v; $("#f-site").value = F.site; desenhar(); }, true);
 
-    // ALTERADO: dia a dia — sites planejados em cada DATA da base, com os equipamentos do inventário do site
-    // (ex.: RJOGS · 3/10 = 3 equipamentos executados de 10 do inventário). Cor = situação do site no ciclo.
+    // ALTERADO: GRÁFICO por dia (data da base): barras empilhadas de equipamentos do inventário dos sites planejados no dia
+    //   verde = executados · cinza = faltam. Tooltip mostra cada site: executados/inventário.
     const sitesUn = {};
     porSite(rows).forEach(u => { sitesUn[kSite(u.site)] = u; });
     const porDia = {};
     rows.forEach(r => { if (!r.data) return; const k = kSite(r.site); (porDia[r.data] = porDia[r.data] || {})[k] = sitesUn[k] || r; });
     const dias = Object.keys(porDia).sort();
-    $("#barras-dia").innerHTML = dias.length ? dias.map(d => {
+    const cv = $("#graf-dia");
+    if (GRAF_DIA) { GRAF_DIA.destroy(); GRAF_DIA = null; }
+    if (!cv || !window.Chart || !dias.length) return;
+    const info = dias.map(d => {
       const us = Object.values(porDia[d]).sort((a, b) => String(a.site).localeCompare(String(b.site)));
-      const eq = us.reduce((t, u) => t + (u.equip_cad || 0), 0);
-      const fin = us.filter(u => u.sit === "Finalizada").length;
-      const wd = SEMANA[new Date(d + "T12:00:00").getDay()];
-      const chips = us.map(u => {
-        const tit = `${u.site} — ${u.sit}` + (u.equip_cad ? ` · ${u.equip_fin}/${u.equip_cad} equipamentos executados` : "") + (u.equip_faltando ? `\nFaltam: ${u.equip_faltando}` : "");
-        return `<div class="dd-site ${CLS_SIT[u.sit] || ""}" title="${esc(tit)}"><b>${esc(u.site)}</b><span>${u.equip_cad ? `${u.equip_fin}/${u.equip_cad} eq.` : "—"}</span></div>`;
-      }).join("");
-      return `<div class="dd${d === hojeIso() ? " hoje" : ""}" data-dia="${d}">
-        <div class="dd-cab"><b>${d.slice(8)}/${d.slice(5, 7)}</b> <small>${wd}</small></div>
-        <div class="dd-res">${us.length} site(s) · ${eq} eq. · <span style="color:var(--fin)">${fin} 100%</span></div>
-        ${chips}</div>`;
-    }).join("") : `<p class="nota">Nada planejado com esses filtros.</p>`;
-    $$("#barras-dia .dd-cab").forEach(el => el.addEventListener("click", () => { DIA_SEL = el.parentNode.dataset.dia; irPara("agenda"); }));
+      const cad = us.reduce((t, u) => t + (u.equip_cad || 0), 0), fin = us.reduce((t, u) => t + Math.min(u.equip_fin || 0, u.equip_cad || 0), 0);
+      return { d, us, cad, fin };
+    });
+    const fmtN = n => Number(n).toLocaleString("pt-BR");
+    const topo = {
+      id: "topo",
+      afterDatasetsDraw(ch) {
+        const g = ch.ctx, meta = ch.getDatasetMeta(1); g.save(); g.font = "700 10px Inter, sans-serif"; g.textAlign = "center"; g.fillStyle = "#334155";
+        meta.data.forEach((b, j) => {
+          const x = info[j];
+          g.font = "700 10px Inter, sans-serif"; g.fillStyle = "#334155"; g.fillText(`${x.fin}/${x.cad}`, b.x, b.y - 5);
+          g.font = "600 9px Inter, sans-serif"; g.fillStyle = "#64748b"; g.fillText(`${x.us.length} site${x.us.length > 1 ? "s" : ""}`, b.x, b.y - 16);
+        });
+        g.restore();
+      }
+    };
+    GRAF_DIA = new Chart(cv, {
+      type: "bar",
+      data: {
+        labels: info.map(x => x.d.slice(8, 10) + "/" + x.d.slice(5, 7)),
+        datasets: [
+          { label: "Equipamentos executados", data: info.map(x => x.fin), backgroundColor: "#16a34a", stack: "e", borderRadius: 3 },
+          { label: "Equipamentos que faltam", data: info.map(x => x.cad - x.fin), backgroundColor: "#cbd5e1", stack: "e", borderRadius: 3 }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        layout: { padding: { top: 26 } },
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { position: "top", align: "start", labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, font: { weight: "600" } } },
+          tooltip: {
+            callbacks: {
+              title: it => { const x = info[it[0].dataIndex]; return `${dataBr(x.d)} (${SEMANA[new Date(x.d + "T12:00:00").getDay()]}) — ${x.us.length} site(s) · ${x.fin}/${x.cad} equipamentos`; },
+              label: () => null,
+              afterBody: it => info[it[0].dataIndex].us.map(u => `${u.site}: ${u.equip_cad ? (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : "sem inventário"} · ${u.sit}`)
+            }
+          }
+        },
+        scales: {
+          x: { stacked: true, grid: { display: false }, ticks: { font: { size: 10 } } },
+          y: { stacked: true, beginAtZero: true, title: { display: true, text: "equipamentos" }, ticks: { callback: v => fmtN(v) } }
+        },
+        onClick: (e, els) => { if (els.length) { DIA_SEL = info[els[0].index].d; irPara("agenda"); } }
+      },
+      plugins: [topo]
+    });
   }
 
   function resumoPor(sel, rows, campo, rotulo, aoClicar, comUf) {
@@ -490,7 +529,7 @@
       const rs = porDia[DIA_SEL] || [];
       det.hidden = false;
       det.innerHTML = `<div class="linha-titulo"><h2>${SEMANA[new Date(DIA_SEL + "T12:00:00").getDay()]}, ${dataBr(DIA_SEL)} — ${rs.length} preventiva(s)</h2><button class="bt bt-mini" id="bt-fecha-dia">Fechar</button></div>` +
-        (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "equipamento", "sit", "inicio", "executor", "validacao", "justificativas"]) : `<p class="nota">Nada planejado neste dia.</p>`);
+        (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "sit", "execucao", "equip_faltando", "executores", "validacao", "justificativas"]) : `<p class="nota">Nada planejado neste dia.</p>`);
       $("#bt-fecha-dia").addEventListener("click", () => { DIA_SEL = ""; desenharAgenda(); });
       det.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } else det.hidden = true;
@@ -500,7 +539,7 @@
       cf.hidden = false;
       cf.innerHTML = `<h2>Fora do calendário de ${esc(mesRot(F.mes))} — ${fora.length} preventiva(s) <small class="nota">(${cc.fin} finalizada(s) · ${fora.length - cc.fin} pendente(s))</small></h2>` +
         `<p class="nota">Linhas da base com data de outro mês (ex.: pendentes do planejamento anterior que são do mesmo ciclo) ou sem data.</p>` +
-        tabelaLinhas(fora, ["data", "site", "uf", "tecnico", "pop", "equipamento", "sit", "inicio", "executor", "validacao", "justificativas"]);
+        tabelaLinhas(fora, ["data", "site", "uf", "tecnico", "pop", "sit", "execucao", "equip_faltando", "executores", "validacao", "justificativas"]);
     } else cf.hidden = true;
   }
   const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "—";
@@ -515,15 +554,18 @@
     executor: ["Executor", r => esc(r.executor)], validacao: ["Validação", r => pillVal(r.validacao)],
     execucao: ["Execução (equip.)", r => r.execucao ? `<span class="sit ${CLS_SIT[situacao({ execucao: r.execucao })] || ""}">${esc(r.execucao.replace("Divergente (equipamentos da validação diferentes do inventário)", "Divergente"))}</span>` + (r.equip_cad ? ` <small>${esc(r.equip_fin || 0)}/${esc(r.equip_cad)}</small>` : "") : ""],
     equip_faltando: ["Equip. faltando", r => esc(r.equip_faltando)],
+    data_conclusao: ["Concluído em (inventário 100%)", r => dataBr(r.data_conclusao)],
+    // quem executou no site (todos os equipamentos finalizados no ciclo), ex.: "Josenildo (20) ; Ronaldo (12)"
+    executores: ["Executores (equip.)", r => r.executores ? esc(lerExec(r.executores).map(([n, q]) => nomeBonito(n) + " (" + q + ")").join(" · ")) : esc(r.executor)],
     justificativas: ["Justificativas", r => esc(r.justificativas === "N/A" ? "" : r.justificativas)], acao_tecnico: ["Ação técnico", r => esc(r.acao_tecnico === "N/A" ? "" : r.acao_tecnico)]
   };
-  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "execucao", "equip_faltando", "inicio", "fim", "equipamento", "executor", "validacao", "justificativas", "acao_tecnico"];
+  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "execucao", "data_conclusao", "equip_faltando", "executores", "validacao", "justificativas", "acao_tecnico"];
   function tabelaLinhas(rows, cols, idTab) {
     const o = ORD[idTab || "_"] || { col: "data", dir: 1 };
     const v = r => o.col === "sit" ? r.sit : String(r[o.col] == null ? "" : r[o.col]);
     rows = rows.slice().sort((a, b) => v(a).localeCompare(v(b), "pt-BR") * o.dir || String(a.data).localeCompare(String(b.data)) || a.site.localeCompare(b.site));
     return `<div class="tabela-rolagem"><table class="tab"${idTab ? ` data-ord="${idTab}"` : ""}><thead><tr>${cols.map(c => `<th data-col="${c}">${COLS[c][0]}${idTab && o.col === c ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
-      rows.map(r => `<tr>${cols.map(c => `<td class="${c === "justificativas" || c === "acao_tecnico" ? "quebra" : c === "equipamento" || c === "executor" ? "medio" : "nw"}">${COLS[c][1](r)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
+      rows.map(r => `<tr>${cols.map(c => `<td class="${c === "justificativas" || c === "acao_tecnico" ? "quebra" : c === "equipamento" || c === "executor" || c === "executores" || c === "equip_faltando" ? "medio" : "nw"}">${COLS[c][1](r)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
   }
   function desenharLista() {
     const rows = filtradas();
@@ -564,9 +606,10 @@
     ["validacao", h => h === "validacao"], ["justificativas", h => h === "justificativas" || h === "justificativa"],
     ["execucao", h => h === "execucao"], ["equip_cad", h => h === "equip. cadastrados"], ["equip_fin", h => h === "equip. finalizados"],
     ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"],
+    ["data_conclusao", h => h === "data conclusao"],
     ["executores", h => h === "executores"], ["executores_pend", h => h === "executores pendentes"]
   ];
-  const DATAS = ["data", "inicio", "fim"];
+  const DATAS = ["data", "inicio", "fim", "data_conclusao"];
   function paraIso(v) {
     if (v === null || v === undefined || v === "") return "";
     if (typeof v === "number" && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
