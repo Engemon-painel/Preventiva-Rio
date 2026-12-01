@@ -47,7 +47,7 @@
 
   // ---------------------------------------------------------------- estado
   let EU = null, PREV = [], USUARIOS = [];
-  const F = { mes: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
+  const F = { mes: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
   let TELA = "painel", DIA_SEL = "";
   const ORD = {};   // ordenação de cada tabela { col, dir }
 
@@ -123,7 +123,7 @@
   }
 
   // ---------------------------------------------------------------- filtros
-  const SEL = { tec: "#f-tec", site: "#f-site", uf: "#f-uf", sit: "#f-sit", val: "#f-val" };
+  const SEL = { ciclo: "#f-ciclo", tec: "#f-tec", site: "#f-site", uf: "#f-uf", sit: "#f-sit", val: "#f-val" };
   function opcoes(sel, valores, todos, rotulo) {
     const el = $(sel), atual = el.value;
     el.innerHTML = `<option value="">${todos}</option>` + valores.map(v => `<option value="${esc(v)}">${esc(rotulo ? rotulo(v) : v)}</option>`).join("");
@@ -140,6 +140,7 @@
     elM.value = F.mes;
     const doMes = PREV.filter(r => r.mes === F.mes);
     const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
+    opcoes("#f-ciclo", uniq("ciclo"), "Todos");
     opcoes("#f-tec", uniq("tecnico"), "Todos");
     opcoes("#f-site", uniq("site"), "Todos");
     opcoes("#f-uf", uniq("uf"), "Todas");
@@ -161,7 +162,7 @@
 
   function filtradas() {
     const b = semAc(F.busca);
-    return PREV.filter(r => r.mes === F.mes &&
+    return PREV.filter(r => r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo) &&
       (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
       (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
       (!F.val || (F.val === "(sem validação)" ? !r.validacao : r.validacao === F.val)) &&
@@ -188,11 +189,100 @@
   }
   const barra = v => `<div class="barra"><div class="fundo"><i style="width:${Math.min(100, v)}%;background:${v >= 90 ? "var(--fin)" : v >= 60 ? "#f59e0b" : "var(--atr)"}"></i></div><b>${fmtPct(v)}</b></div>`;
 
+  // ---------------------------------------------------------------- Realizado x Meta acumulado (D-1)
+  // Planejado acumulado = preventivas com DATA planejada até o dia.
+  // Realizado acumulado = das planejadas até o dia, quantas estão Finalizadas (conta pela DATA planejada;
+  // a validação é por site, então a data de execução se repete em todas as linhas do site e não serve para o dia a dia).
+  // D-1 = até ontem: Meta D-1 = planejado até ontem; Realizado D-1 = dessas, as finalizadas.
+  let GRAF_ACUM = null;
+  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : /^\d{4}-\d{2}-\d{2}/.test(r.inicio) ? r.inicio : r.data || "").slice(0, 10);
+  function addDia(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function desenharAcumulado(rows) {
+    const ontem = addDia(hojeIso(), -1);
+    const datas = rows.map(r => r.data).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    const fmtN = n => Number(n).toLocaleString("pt-BR");
+    const planejado = rows.length;
+    const metaD1 = rows.filter(r => r.data && r.data <= ontem).length;
+    const fins = rows.filter(r => r.sit === "Finalizada");
+    const realD1 = fins.filter(r => r.data && r.data <= ontem).length;
+    const adiantadas = fins.length - realD1;   // finalizadas que estavam planejadas para hoje ou depois
+    const pendD1 = rows.filter(r => r.data && r.data <= ontem && r.sit !== "Finalizada").length;
+    const ader = metaD1 ? realD1 / metaD1 * 100 : 0, entrega = planejado ? realD1 / planejado * 100 : 0;
+    const saldo = realD1 - metaD1;
+    const ini = datas[0] || (F.mes + "-01"), fim = datas[datas.length - 1] || ini;
+    const dias = []; for (let d = ini; d <= fim && dias.length < 400; d = addDia(d, 1)) dias.push(d);
+    const diasPlan = Array.from(new Set(datas));
+    const decorridos = diasPlan.filter(d => d <= ontem).length, restantes = diasPlan.length - decorridos;
+    const cor = p => p >= 100 ? "var(--fin)" : p >= 95 ? "#d97706" : "var(--atr)";
+    const p2 = v => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
+    $("#kpis-d1").innerHTML = `
+      <div class="kpi"><div class="k-rot">📋 Planejado</div><div class="k-val">${fmtN(planejado)}</div>
+        <div class="k-sub">${dataBr(ini).slice(0, 5)} a ${dataBr(fim).slice(0, 5)}${F.ciclo ? " · ciclo " + esc(F.ciclo) : ""}</div></div>
+      <div class="kpi fin"><div class="k-rot">✅ Realizado / Meta D-1</div>
+        <div class="k-val"><span style="color:var(--fin)">${fmtN(realD1)}</span> <span style="color:#cbd5e1">|</span> ${fmtN(metaD1)}</div>
+        <div class="k-sub">Entrega D-1 <b style="color:${cor(ader)}">${p2(entrega)}</b> · Planejado D-1 <b>${p2(planejado ? metaD1 / planejado * 100 : 0)}</b></div></div>
+      <div class="kpi"><div class="k-rot">📅 Dias com planejamento (D-1)</div>
+        <div class="k-val">${decorridos} <small class="k-sub">decorridos</small> / ${restantes} <small class="k-sub">${restantes === 1 ? "restante" : "restantes"}</small></div>
+        <div class="k-sub">${p2(diasPlan.length ? decorridos / diasPlan.length * 100 : 0)} dos dias</div></div>
+      <div class="kpi" style="border-left-color:${cor(ader)}"><div class="k-rot">📈 Aderência</div>
+        <div class="k-val" style="color:${cor(ader)}">${p2(ader)}</div>
+        <div class="k-sub" style="color:${cor(ader)}">${ader >= 100 ? "▲ meta batida" : ader >= 95 ? "● 2º patamar (≥95%)" : "▼ abaixo de 95%"} · saldo ${(saldo > 0 ? "+" : "") + fmtN(saldo)}</div>
+        <div class="k-sub">Meta 100% · 2º patamar 95%</div></div>
+      <div class="kpi atr"><div class="k-rot">⚠️ Pendentes (D-1)</div>
+        <div class="k-val" style="color:var(--atr)">${fmtN(pendD1)}</div>
+        <div class="k-sub">planejadas até ontem e não finalizadas${adiantadas ? `<br><span style="color:var(--fin)">+ ${fmtN(adiantadas)} já finalizada(s) antes da data planejada</span>` : ""}</div></div>`;
+
+    const cv = $("#graf-acum");
+    if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
+    const planDia = {}, realDia = {};
+    rows.forEach(r => { if (r.data) planDia[r.data] = (planDia[r.data] || 0) + 1; });
+    fins.forEach(r => { if (r.data) realDia[r.data] = (realDia[r.data] || 0) + 1; });
+    let ap = 0, ar = 0;
+    const plan = [], real = [];
+    dias.forEach(d => { ap += planDia[d] || 0; ar += realDia[d] || 0; plan.push(ap); real.push(d <= ontem ? ar : null); });
+    const rot = dias.map(d => d.slice(8, 10) + "/" + d.slice(5, 7));
+    // rótulos dos valores (a cada 3 dias + o último), sem plugin extra
+    const rotulos = {
+      id: "rotulos",
+      afterDatasetsDraw(ch) {
+        const g = ch.ctx; g.save(); g.font = "700 10px Inter, sans-serif"; g.textAlign = "center";
+        ch.data.datasets.forEach((ds, i) => {
+          const meta = ch.getDatasetMeta(i); if (meta.hidden) return;
+          let ult = ds.data.length - 1; while (ult > 0 && ds.data[ult] == null) ult--;
+          meta.data.forEach((pt, j) => {
+            const v = ds.data[j]; if (v == null) return;
+            if (!(j === ult || (j < ult - 2 && j % 3 === 0 && (j === 0 || v !== ds.data[j - 1])))) return;
+            g.fillStyle = i === 0 ? "#64748b" : "#0f172a";
+            g.fillText(fmtN(v), pt.x, i === 0 ? pt.y - 9 : pt.y + 16);
+          });
+        });
+        g.restore();
+      }
+    };
+    if (GRAF_ACUM) GRAF_ACUM.destroy();
+    GRAF_ACUM = new Chart(cv, {
+      type: "line",
+      data: { labels: rot, datasets: [
+        { label: "Planejado Acumulado", data: plan, borderColor: "#64748b", backgroundColor: "#64748b", borderDash: [3, 4], borderWidth: 2, pointStyle: "rect", pointRadius: 3, tension: 0 },
+        { label: "Realizado Acumulado", data: real, borderColor: "#0e7c86", backgroundColor: "#0e7c86", borderWidth: 3, pointRadius: 4, tension: 0.25, spanGaps: false }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        layout: { padding: { top: 18, right: 20 } },
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { position: "top", align: "start", labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, font: { weight: "600" } } },
+          tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmtN(c.parsed.y)}` } } },
+        scales: { y: { beginAtZero: true, grid: { display: false }, ticks: { callback: v => fmtN(v) } }, x: { grid: { display: false }, ticks: { font: { size: 10 } } } }
+      },
+      plugins: [rotulos]
+    });
+  }
+
   function desenharPainel() {
     const rows = filtradas(), c = contar(rows);
+    desenharAcumulado(rows);
     const k = (cls, rot, val, sub, sit) => `<div class="kpi ${cls}" ${sit ? `data-sit="${sit}" title="Clique para filtrar"` : ""}><div class="k-rot">${rot}</div><div class="k-val">${val}</div><div class="k-sub">${sub || ""}</div></div>`;
     $("#kpis").innerHTML =
-      k("", "Planejadas", c.total, mesRot(F.mes)) +
       k("fin", "Finalizadas", c.fin, fmtPct(c.pct) + " do planejado", "Finalizada") +
       k("and", "Em andamento", c.and, fmtPct(pct(c.and, c.total)), "Em andamento") +
       k("fazer", "A fazer", c.fazer, "data ainda não chegou", "A fazer") +
@@ -262,7 +352,8 @@
       const itens = rs.slice(0, 4).map(r => `<div class="cal-it ${CLS_SIT[r.sit]}" title="${esc(r.site + " — " + r.tecnico + " — " + r.sit)}">${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`).join("");
       h += `<div class="cal-dia${d === hojeIso() ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${c.fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
-    const semData = porDia[""] || [];
+    // preventivas com data fora do mês (ex.: pendentes do planejamento anterior, mesmo ciclo) ou sem data
+    const fora = rows.filter(r => dias.indexOf(r.data) < 0);
     $("#calendario").innerHTML = h;
     $$("#calendario .cal-dia[data-dia]").forEach(el => el.addEventListener("click", () => { DIA_SEL = DIA_SEL === el.dataset.dia ? "" : el.dataset.dia; desenharAgenda(); }));
     const det = $("#dia-detalhe");
@@ -273,10 +364,15 @@
         (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "equipamento", "sit", "inicio", "executor", "validacao", "justificativas"]) : `<p class="nota">Nada planejado neste dia.</p>`);
       $("#bt-fecha-dia").addEventListener("click", () => { DIA_SEL = ""; desenharAgenda(); });
       det.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    } else if (semData.length) {
-      det.hidden = false;
-      det.innerHTML = `<h2>Sem data (${semData.length})</h2>` + tabelaLinhas(semData, ["site", "uf", "tecnico", "equipamento", "sit", "validacao"]);
     } else det.hidden = true;
+    const cf = $("#fora-mes");
+    if (fora.length) {
+      const cc = contar(fora);
+      cf.hidden = false;
+      cf.innerHTML = `<h2>Fora do calendário de ${esc(mesRot(F.mes))} — ${fora.length} preventiva(s) <small class="nota">(${cc.fin} finalizada(s) · ${fora.length - cc.fin} pendente(s))</small></h2>` +
+        `<p class="nota">Linhas da base com data de outro mês (ex.: pendentes do planejamento anterior que são do mesmo ciclo) ou sem data.</p>` +
+        tabelaLinhas(fora, ["data", "site", "uf", "tecnico", "pop", "equipamento", "sit", "inicio", "executor", "validacao", "justificativas"]);
+    } else cf.hidden = true;
   }
   const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "—";
 
@@ -405,7 +501,7 @@
     pv.innerHTML = `<b>${r.regs.length}</b> preventivas · ${sites} sites · ${tecs} técnicos · ${fin} já finalizadas<br>` +
       (datas.length ? `Datas de ${dataBr(datas[0])} a ${dataBr(datas[datas.length - 1])}<br>` : "") +
       `Vai substituir as <b>${jaTem}</b> linhas de <b>${esc(mesRot(mes))}</b> que já estão no sistema.` +
-      (foraMes ? `<br><span class="tag alerta">atenção</span>${foraMes} linha(s) com data fora de ${esc(mesRot(mes))}.` : "") +
+      (foraMes ? `<br><span class="tag">fora do mês</span>${foraMes} linha(s) com data fora de ${esc(mesRot(mes))} (ex.: pendentes do ciclo) — entram na base e aparecem na Agenda em "Fora do calendário".` : "") +
       (ufsEstranhas.length ? `<br><span class="tag alerta">atenção</span>UF estranha: ${ufsEstranhas.map(u => `"${esc(u)}"`).join(", ")} (vai como está).` : "") +
       (r.faltam.length ? `<br><span class="tag">faltam colunas</span>${r.faltam.join(", ")}` : "");
     $("#bt-subir").disabled = !r.regs.length;
