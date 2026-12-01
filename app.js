@@ -202,6 +202,8 @@
         fim: rs.map(r => r.fim).filter(Boolean).sort().pop() || "",
         validacao: (rs.find(r => r.validacao) || {}).validacao || "",
         execucao: (rs.find(r => r.execucao) || {}).execucao || "",
+        equip_cad: +((rs.find(r => +r.equip_cad > 0) || {}).equip_cad || 0),
+        equip_fin: +((rs.find(r => +r.equip_cad > 0) || {}).equip_fin || 0),
         status: (rs.find(r => r.status) || {}).status || ""
       });
       u.sit = situacao(u);
@@ -210,12 +212,18 @@
   }
   function contar(rows) {
     const us = porSite(rows);
-    const c = { total: us.length, fin: 0, par: 0, and: 0, fazer: 0, atr: 0, V: 0, VCR: 0, NV: 0, semVal: 0 };
+    const c = { total: us.length, fin: 0, par: 0, and: 0, fazer: 0, atr: 0, V: 0, VCR: 0, NV: 0, semVal: 0, eqCad: 0, eqFin: 0 };
     us.forEach(r => {
+      // equipamentos do inventário: feitos / cadastrados (site sem inventário: 1/1 se finalizado, 0/1 se não)
+      if (r.equip_cad > 0) { c.eqCad += r.equip_cad; c.eqFin += Math.min(r.equip_fin, r.equip_cad); }
+      else if (r.execucao) { c.eqCad += 1; c.eqFin += r.sit === "Finalizada" ? 1 : 0; }
       if (r.sit === "Finalizada") c.fin++; else if (r.sit === "Parcial") c.par++; else if (r.sit === "Em andamento") c.and++; else if (r.sit === "Atrasada") c.atr++; else c.fazer++;
       if (r.validacao === "V") c.V++; else if (r.validacao === "VCR") c.VCR++; else if (r.validacao === "NV") c.NV++; else c.semVal++;
     });
-    c.pct = pct(c.fin, c.total);
+    c.pctSites = pct(c.fin, c.total);
+    // % exec. = equipamentos feitos ÷ equipamentos do inventário (ex.: site parcial com 5 de 6 = 83,3%);
+    // sem a coluna Execução na base, volta a ser sites finalizados ÷ sites
+    c.pct = c.eqCad ? pct(c.eqFin, c.eqCad) : c.pctSites;
     return c;
   }
   const barra = v => `<div class="barra"><div class="fundo"><i style="width:${Math.min(100, v)}%;background:${v >= 90 ? "var(--fin)" : v >= 60 ? "#f59e0b" : "var(--atr)"}"></i></div><b>${fmtPct(v)}</b></div>`;
@@ -349,7 +357,8 @@
     desenharAcumulado(rows);
     const k = (cls, rot, val, sub, sit) => `<div class="kpi ${cls}" ${sit ? `data-sit="${sit}" title="Clique para filtrar"` : ""}><div class="k-rot">${rot}</div><div class="k-val">${val}</div><div class="k-sub">${sub || ""}</div></div>`;
     $("#kpis").innerHTML =
-      k("fin", "Sites 100%", c.fin, fmtPct(c.pct) + " dos sites · todos os equipamentos", "Finalizada") +
+      k("fin", "Sites 100%", c.fin, fmtPct(c.pctSites) + " dos sites · todos os equipamentos", "Finalizada") +
+      k("", "Equipamentos", c.eqCad ? c.eqFin + " / " + c.eqCad : "—", c.eqCad ? fmtPct(c.pct) + " do inventário executado" : "base sem a coluna Execução") +
       k("par", "Parcial", c.par, "faltam equipamentos ou divergentes do inventário", "Parcial") +
       k("and", "Em andamento", c.and, fmtPct(pct(c.and, c.total)), "Em andamento") +
       k("fazer", "A fazer", c.fazer, "data ainda não chegou", "A fazer") +
@@ -381,14 +390,15 @@
     rows.forEach(r => { const k = r[campo] || "(vazio)"; (g[k] = g[k] || []).push(r); });
     let lin = Object.keys(g).map(k => { const c = contar(g[k]); return { k, uf: comUf ? Array.from(new Set(g[k].map(r => r.uf).filter(Boolean))).join("/") : "", c }; });
     const o = ORD[sel] || { col: "total", dir: -1 };
-    const val = l => o.col === "k" ? l.k : o.col === "pct" ? l.c.pct : l.c[o.col];
+    const val = l => o.col === "k" ? l.k : o.col === "pct" ? l.c.pct : o.col === "eq" ? l.c.eqFin : l.c[o.col];
+    const eqTxt = c => c.eqCad ? `<span title="equipamentos feitos / do inventário">${c.eqFin}/${c.eqCad}</span>` : "";
     lin.sort((a, b) => { const x = val(a), y = val(b); return (typeof x === "string" ? x.localeCompare(y, "pt-BR") : x - y) * o.dir || a.k.localeCompare(b.k, "pt-BR"); });
-    const cols = [["k", rotulo], ["total", "Sites"], ["fin", "100%"], ["par", "Parcial"], ["and", "Andam."], ["atr", "Atras."], ["fazer", "A fazer"], ["NV", "NV"], ["pct", "% exec."]];
+    const cols = [["k", rotulo], ["total", "Sites"], ["fin", "100%"], ["par", "Parcial"], ["and", "Andam."], ["atr", "Atras."], ["fazer", "A fazer"], ["NV", "NV"], ["eq", "Equip."], ["pct", "% exec."]];
     const tot = contar(rows);
     const el = $(sel);
     el.innerHTML = `<thead><tr>${cols.map(c => `<th data-col="${c[0]}" class="${c[0] === "k" ? "" : "n"}">${c[1]}${o.col === c[0] ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
-      lin.map(l => `<tr class="clic" data-k="${esc(l.k)}"><td>${esc(l.k)}${l.uf ? ` <span class="tag">${esc(l.uf)}</span>` : ""}</td><td class="n">${l.c.total}</td><td class="n">${l.c.fin}</td><td class="n" style="color:#b45309">${l.c.par || ""}</td><td class="n">${l.c.and || ""}</td><td class="n" style="color:var(--atr);font-weight:700">${l.c.atr || ""}</td><td class="n">${l.c.fazer || ""}</td><td class="n" style="color:var(--erro)">${l.c.NV || ""}</td><td>${barra(l.c.pct)}</td></tr>`).join("") +
-      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.total}</td><td class="n">${tot.fin}</td><td class="n">${tot.par}</td><td class="n">${tot.and}</td><td class="n">${tot.atr}</td><td class="n">${tot.fazer}</td><td class="n">${tot.NV}</td><td>${barra(tot.pct)}</td></tr></tfoot>`;
+      lin.map(l => `<tr class="clic" data-k="${esc(l.k)}"><td>${esc(l.k)}${l.uf ? ` <span class="tag">${esc(l.uf)}</span>` : ""}</td><td class="n">${l.c.total}</td><td class="n">${l.c.fin}</td><td class="n" style="color:#b45309">${l.c.par || ""}</td><td class="n">${l.c.and || ""}</td><td class="n" style="color:var(--atr);font-weight:700">${l.c.atr || ""}</td><td class="n">${l.c.fazer || ""}</td><td class="n" style="color:var(--erro)">${l.c.NV || ""}</td><td class="n">${eqTxt(l.c)}</td><td>${barra(l.c.pct)}</td></tr>`).join("") +
+      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.total}</td><td class="n">${tot.fin}</td><td class="n">${tot.par}</td><td class="n">${tot.and}</td><td class="n">${tot.atr}</td><td class="n">${tot.fazer}</td><td class="n">${tot.NV}</td><td class="n">${eqTxt(tot)}</td><td>${barra(tot.pct)}</td></tr></tfoot>`;
     el.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
       const col = th.dataset.col; ORD[sel] = { col, dir: o.col === col ? -o.dir : (col === "k" ? 1 : -1) }; desenhar();
     }));
