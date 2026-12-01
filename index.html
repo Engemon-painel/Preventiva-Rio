@@ -69,7 +69,7 @@
         <div class="cartao"><h2>Por site</h2><div class="tabela-rolagem"><table class="tab" id="tab-site"></table></div></div>
       </div>
       <div class="cartao"><h2>Produtividade por executor (executado)</h2><p class="nota" id="nota-exec"></p><div class="tabela-rolagem"><table class="tab" id="tab-exec"></table></div></div>
-      <div class="cartao"><div class="linha-titulo"><h2>Sites por dia (data da base) e equipamentos</h2><div class="legenda"><span class="sit s-fin">100%</span><span class="sit s-par">Parcial</span><span class="sit s-and">Em andamento</span><span class="sit s-fazer">A fazer</span><span class="sit s-atr">Atrasada</span></div></div><p class="nota">Cada caixinha é um site planejado naquele dia: executados / equipamentos do inventário. Passe o mouse para ver o que falta. Clique na data para abrir a agenda do dia.</p><div id="barras-dia" class="dia-a-dia"></div></div>
+      <div class="cartao"><h2>Equipamentos por dia (data da base)</h2><p class="nota">Cada barra é um dia planejado: verde = equipamentos executados, cinza = os que faltam (inventário dos sites planejados no dia). Passe o mouse para ver os sites; clique para abrir a agenda do dia.</p><div class="graf-acum"><canvas id="graf-dia"></canvas></div></div>
     </section>
 
     <!-- AGENDA -->
@@ -131,6 +131,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="config.js?v=1"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
