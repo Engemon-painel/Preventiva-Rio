@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preventiva Rio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilo.css?v=1">
+</head>
+<body>
+<div id="carregando" class="carregando" hidden><div class="roda"></div></div>
+
+<!-- ============ LOGIN ============ -->
+<section id="tela-login" class="login" hidden>
+  <form id="form-login" class="login-caixa" autocomplete="on">
+    <img src="logo-engemon.png" alt="Engemon" class="login-logo">
+    <div class="login-marca"><b>Preventiva Rio</b></div>
+    <p class="login-sub">Planejamento e execução das preventivas de clima</p>
+    <label for="l-email">E-mail</label>
+    <input id="l-email" type="email" required autocomplete="username">
+    <label for="l-senha">Senha</label>
+    <input id="l-senha" type="password" required minlength="6" autocomplete="current-password">
+    <button class="bt bt-pri" type="submit">Entrar</button>
+    <div class="login-links">
+      <button type="button" class="link" id="bt-primeiro">Primeiro acesso (criar senha)</button>
+    </div>
+    <div id="msg-login" class="msg"></div>
+  </form>
+</section>
+
+<!-- ============ APLICAÇÃO ============ -->
+<div id="app" hidden>
+  <header class="topo">
+    <img src="logo-engemon-branco.png" alt="Engemon" class="topo-logo">
+    <div class="topo-marca">Preventiva Rio</div>
+    <nav class="abas" id="abas">
+      <button class="aba on" data-tela="painel">📊 Painel</button>
+      <button class="aba" data-tela="agenda">📅 Agenda</button>
+      <button class="aba" data-tela="lista">📋 Lista</button>
+      <button class="aba so-admin" data-tela="base">⬆️ Subir base</button>
+      <button class="aba so-admin" data-tela="usuarios">👥 Usuários</button>
+    </nav>
+    <div class="topo-user"><span id="eu-nome"></span><button class="bt" id="bt-sair">Sair</button></div>
+  </header>
+
+  <main>
+    <!-- filtros (valem para Painel, Agenda e Lista) -->
+    <div class="filtros" id="filtros">
+      <label>Mês<select id="f-mes"></select></label>
+      <label>Técnico<select id="f-tec"></select></label>
+      <label>Site<select id="f-site"></select></label>
+      <label>UF<select id="f-uf"></select></label>
+      <label>Situação<select id="f-sit"></select></label>
+      <label>Validação<select id="f-val"></select></label>
+      <label class="f-busca">Buscar<input id="f-busca" type="search" placeholder="site, técnico, equipamento…"></label>
+      <button class="bt" id="bt-limpar" type="button">Limpar</button>
+    </div>
+    <div id="info-base" class="nota"></div>
+
+    <!-- PAINEL -->
+    <section data-tela="painel" class="tela">
+      <div class="kpis" id="kpis"></div>
+      <div class="grade2">
+        <div class="cartao"><h2>Por técnico</h2><div class="tabela-rolagem"><table class="tab" id="tab-tec"></table></div></div>
+        <div class="cartao"><h2>Por site</h2><div class="tabela-rolagem"><table class="tab" id="tab-site"></table></div></div>
+      </div>
+      <div class="cartao"><h2>Planejado x executado por dia</h2><div id="barras-dia" class="barras-dia"></div></div>
+    </section>
+
+    <!-- AGENDA -->
+    <section data-tela="agenda" class="tela" hidden>
+      <div class="cartao">
+        <div class="linha-titulo"><h2 id="agenda-titulo">Agenda</h2>
+          <div class="legenda"><span class="sit s-fin">Finalizada</span><span class="sit s-and">Em andamento</span><span class="sit s-fazer">A fazer</span><span class="sit s-atr">Atrasada</span></div></div>
+        <div id="calendario" class="calendario"></div>
+      </div>
+      <div class="cartao" id="dia-detalhe" hidden></div>
+    </section>
+
+    <!-- LISTA -->
+    <section data-tela="lista" class="tela" hidden>
+      <div class="cartao">
+        <div class="linha-titulo"><h2 id="lista-titulo">Lista</h2><button class="bt" id="bt-excel" type="button">⬇️ Baixar Excel</button></div>
+        <div class="tabela-rolagem alta"><table class="tab" id="tab-lista"></table></div>
+      </div>
+    </section>
+
+    <!-- SUBIR BASE -->
+    <section data-tela="base" class="tela" hidden>
+      <div class="cartao estreito">
+        <h2>Subir a base do mês</h2>
+        <p class="nota">Escolha a planilha <b>Base_atualização.xlsx</b>. O sistema lê a aba do mês (ex.: <b>Dezembro</b>) e troca só as linhas daquele mês — os outros meses continuam guardados.</p>
+        <label class="campo">Planilha<input type="file" id="arq-base" accept=".xlsx,.xlsm,.xls"></label>
+        <div id="base-opcoes" hidden>
+          <label class="campo">Aba<select id="base-aba"></select></label>
+          <label class="campo">Mês da base<input type="month" id="base-mes"></label>
+          <div id="base-previa" class="previa"></div>
+          <button class="bt bt-pri" id="bt-subir" type="button">⬆️ Subir base</button>
+        </div>
+        <div id="msg-base" class="msg"></div>
+      </div>
+    </section>
+
+    <!-- USUÁRIOS -->
+    <section data-tela="usuarios" class="tela" hidden>
+      <div class="grade2">
+        <form class="cartao" id="form-usu">
+          <h2>Cadastrar / alterar usuário</h2>
+          <label class="campo">E-mail<input id="u-email" type="email" required></label>
+          <label class="campo">Nome<input id="u-nome" required></label>
+          <label class="campo">Perfil<select id="u-perfil"><option value="usuario">Usuário (só vê o painel)</option><option value="admin">Administrador (sobe base e cadastra usuários)</option></select></label>
+          <fieldset class="campo" id="u-bloq"><legend>Bloquear</legend>
+            <label class="chk"><input type="checkbox" value="bases"> Subir bases</label>
+            <label class="chk"><input type="checkbox" value="usuarios"> Criar / alterar usuários</label>
+          </fieldset>
+          <div class="botoes"><button class="bt bt-pri" type="submit">Salvar</button><button class="bt" type="reset">Limpar</button></div>
+          <div id="msg-usu" class="msg"></div>
+        </form>
+        <div class="cartao"><h2>Usuários</h2><div class="tabela-rolagem"><table class="tab" id="tab-usu"></table></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="config.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>

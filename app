@@ -1,0 +1,472 @@
+// =====================================================================
+// Preventiva Rio — painel de planejamento x execução das preventivas
+// Dados: fluxo "Preventiva Rio - API" (Power Automate) → Office Script → Preventiva-Rio.xlsx
+// =====================================================================
+(function () {
+  "use strict";
+  const CFG = window.PREV_CONFIG || {};
+  const $ = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const semAc = s => String(s == null ? "" : s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const MESES_ROT = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+  const SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  const hojeIso = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  const dataBr = iso => /^\d{4}-\d{2}-\d{2}/.test(iso || "") ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : (iso || "");
+  const mesRot = m => /^\d{4}-\d{2}$/.test(m) ? MESES_ROT[+m.slice(5) - 1] + "/" + m.slice(0, 4) : m;
+  const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
+  const fmtPct = v => String(v).replace(".", ",") + "%";
+
+  // ---------------------------------------------------------------- sessão e API
+  const CHAVE = "prevrio_sessao";
+  let SESSAO = null;
+  try { SESSAO = JSON.parse(localStorage.getItem(CHAVE) || "null"); } catch (e) { SESSAO = null; }
+  function guardarSessao(s) { SESSAO = s; try { s ? localStorage.setItem(CHAVE, JSON.stringify(s)) : localStorage.removeItem(CHAVE); } catch (e) { } }
+  function carregando(on) { $("#carregando").hidden = !on; }
+
+  async function api(acao, extra) {
+    if (!CFG.API_URL || /COLE_AQUI/.test(CFG.API_URL)) throw new Error("Falta colar o endereço do fluxo no arquivo config.js.");
+    const corpo = Object.assign({ acao }, SESSAO && acao !== "login" && acao !== "primeiro_acesso" ? { email: SESSAO.email, token: SESSAO.token } : {}, extra || {});
+    carregando(true);
+    try {
+      const resp = await fetch(CFG.API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: JSON.stringify(corpo) });
+      const txt = await resp.text();
+      let r; try { r = JSON.parse(txt); } catch (e) { throw new Error("O fluxo respondeu " + resp.status + (txt ? ": " + txt.slice(0, 160) : "")); }
+      if (typeof r === "string") { try { r = JSON.parse(r); } catch (e) { } }
+      if (r && r.result && typeof r.result === "string") { try { r = JSON.parse(r.result); } catch (e) { } }
+      if (!r || !r.ok) {
+        if (r && r.codigo === "SESSAO") { guardarSessao(null); mostrarLogin(r.erro, "erro"); }
+        const pa = r && r.error ? (r.error.message || r.error.code || "") : "";
+        throw new Error((r && r.erro) || (pa ? "o fluxo falhou (" + resp.status + "): " + String(pa).slice(0, 200) : "o fluxo respondeu " + resp.status + " sem dados: " + txt.slice(0, 160)));
+      }
+      if (r.dados) aplicar(r.dados);
+      return r;
+    } finally { carregando(false); }
+  }
+
+  // ---------------------------------------------------------------- estado
+  let EU = null, PREV = [], USUARIOS = [];
+  const F = { mes: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
+  let TELA = "painel", DIA_SEL = "";
+  const ORD = {};   // ordenação de cada tabela { col, dir }
+
+  // situação da preventiva: Finalizada · Em andamento · Atrasada (data já passou) · A fazer
+  function situacao(r) {
+    const s = semAc(r.status);
+    if (s.indexOf("finaliz") >= 0 || s.indexOf("conclu") >= 0 || s.indexOf("execut") >= 0) return "Finalizada";
+    if (s.indexOf("andamento") >= 0) return "Em andamento";
+    return r.data && r.data < hojeIso() ? "Atrasada" : "A fazer";
+  }
+  const CLS_SIT = { "Finalizada": "s-fin", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasada": "s-atr" };
+  const ROT_VAL = { V: "V · Validada", VCR: "VCR · Validada c/ ressalva", NV: "NV · Não validada", "": "Sem validação" };
+  const pillSit = s => `<span class="sit ${CLS_SIT[s] || ""}">${esc(s)}</span>`;
+  const pillVal = v => v ? `<span class="val v-${esc(v)}" title="${esc(ROT_VAL[v] || v)}">${esc(v)}</span>` : "";
+
+  function aplicar(d) {
+    if (d.usuario) { EU = d.usuario; }
+    if (d.preventivas) {
+      PREV = d.preventivas.map(r => {
+        const o = Object.assign({}, r);
+        ["uf", "site", "tecnico", "status", "validacao", "data", "inicio", "fim"].forEach(k => { o[k] = String(o[k] == null ? "" : o[k]).trim(); });
+        o.validacao = o.validacao.toUpperCase();
+        o.sit = situacao(o);
+        return o;
+      });
+    }
+    if (d.usuarios) USUARIOS = d.usuarios;
+  }
+
+  // ---------------------------------------------------------------- login
+  function mostrarLogin(msg, tipo) {
+    $("#app").hidden = true; $("#tela-login").hidden = false;
+    const m = $("#msg-login"); m.textContent = msg || ""; m.className = "msg " + (tipo || "");
+  }
+  async function entrar(acao) {
+    const email = $("#l-email").value.trim(), senha = $("#l-senha").value;
+    if (!email || senha.length < 6) { mostrarLogin("Digite o e-mail e uma senha com pelo menos 6 caracteres.", "erro"); return; }
+    try {
+      const r = await api(acao, { email, senha });
+      guardarSessao({ email, token: r.token });
+      EU = r.usuario;
+      await api("dados");
+      abrirApp();
+    } catch (e) { mostrarLogin(e.message, "erro"); }
+  }
+  $("#form-login").addEventListener("submit", e => { e.preventDefault(); entrar("login"); });
+  $("#bt-primeiro").addEventListener("click", () => entrar("primeiro_acesso"));
+  $("#bt-sair").addEventListener("click", async () => {
+    try { await api("sair"); } catch (e) { }
+    guardarSessao(null); EU = null; mostrarLogin("Você saiu.", "ok");
+  });
+
+  function abrirApp() {
+    $("#tela-login").hidden = true; $("#app").hidden = false;
+    $("#eu-nome").textContent = EU ? (EU.nome || EU.email) : "";
+    document.body.classList.toggle("admin", !!EU && EU.perfil === "admin");
+    const bl = (EU && EU.bloqueios || "").split(",");
+    $$('.aba[data-tela="base"]').forEach(b => { b.hidden = bl.indexOf("bases") >= 0; });
+    $$('.aba[data-tela="usuarios"]').forEach(b => { b.hidden = bl.indexOf("usuarios") >= 0; });
+    montarFiltros();
+    irPara(TELA);
+  }
+
+  // ---------------------------------------------------------------- navegação
+  $("#abas").addEventListener("click", e => { const b = e.target.closest(".aba"); if (b) irPara(b.dataset.tela); });
+  function irPara(t) {
+    if (document.body.classList.contains("admin") === false && (t === "base" || t === "usuarios")) t = "painel";
+    TELA = t;
+    $$(".aba").forEach(b => b.classList.toggle("on", b.dataset.tela === t));
+    $$("section.tela").forEach(s => { s.hidden = s.dataset.tela !== t; });
+    document.body.classList.toggle("so-lista-base", t === "base" || t === "usuarios");
+    desenhar();
+  }
+
+  // ---------------------------------------------------------------- filtros
+  const SEL = { tec: "#f-tec", site: "#f-site", uf: "#f-uf", sit: "#f-sit", val: "#f-val" };
+  function opcoes(sel, valores, todos, rotulo) {
+    const el = $(sel), atual = el.value;
+    el.innerHTML = `<option value="">${todos}</option>` + valores.map(v => `<option value="${esc(v)}">${esc(rotulo ? rotulo(v) : v)}</option>`).join("");
+    if (valores.indexOf(atual) >= 0) el.value = atual;
+  }
+  function montarFiltros() {
+    const meses = Array.from(new Set(PREV.map(r => r.mes))).filter(Boolean).sort().reverse();
+    const elM = $("#f-mes");
+    elM.innerHTML = meses.map(m => `<option value="${m}">${esc(mesRot(m))}</option>`).join("") || `<option value="">(nenhuma base)</option>`;
+    if (meses.indexOf(F.mes) < 0) {
+      const atual = hojeIso().slice(0, 7);
+      F.mes = meses.indexOf(atual) >= 0 ? atual : (meses[0] || "");
+    }
+    elM.value = F.mes;
+    const doMes = PREV.filter(r => r.mes === F.mes);
+    const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
+    opcoes("#f-tec", uniq("tecnico"), "Todos");
+    opcoes("#f-site", uniq("site"), "Todos");
+    opcoes("#f-uf", uniq("uf"), "Todas");
+    opcoes("#f-sit", ["Finalizada", "Em andamento", "A fazer", "Atrasada", "Pendente (não finalizada)"], "Todas");
+    opcoes("#f-val", ["V", "VCR", "NV", "(sem validação)"], "Todas", v => ROT_VAL[v] || v);
+    Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
+    // última base enviada
+    const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
+    $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
+      (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
+  }
+  $("#f-mes").addEventListener("change", e => { F.mes = e.target.value; DIA_SEL = ""; montarFiltros(); desenhar(); });
+  Object.keys(SEL).forEach(k => $(SEL[k]).addEventListener("change", e => { F[k] = e.target.value; desenhar(); }));
+  $("#f-busca").addEventListener("input", e => { F.busca = e.target.value; desenhar(); });
+  $("#bt-limpar").addEventListener("click", () => {
+    Object.keys(SEL).forEach(k => { F[k] = ""; $(SEL[k]).value = ""; });
+    F.busca = ""; $("#f-busca").value = ""; DIA_SEL = ""; desenhar();
+  });
+
+  function filtradas() {
+    const b = semAc(F.busca);
+    return PREV.filter(r => r.mes === F.mes &&
+      (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
+      (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
+      (!F.val || (F.val === "(sem validação)" ? !r.validacao : r.validacao === F.val)) &&
+      (!b || semAc([r.site, r.tecnico, r.equipamento, r.executor, r.uf, r.pop, r.justificativas, r.acao_tecnico].join(" ")).indexOf(b) >= 0));
+  }
+
+  // ---------------------------------------------------------------- desenho
+  function desenhar() {
+    if (!EU) return;
+    if (TELA === "painel") desenharPainel();
+    else if (TELA === "agenda") desenharAgenda();
+    else if (TELA === "lista") desenharLista();
+    else if (TELA === "usuarios") desenharUsuarios();
+  }
+
+  function contar(rows) {
+    const c = { total: rows.length, fin: 0, and: 0, fazer: 0, atr: 0, V: 0, VCR: 0, NV: 0, semVal: 0 };
+    rows.forEach(r => {
+      if (r.sit === "Finalizada") c.fin++; else if (r.sit === "Em andamento") c.and++; else if (r.sit === "Atrasada") c.atr++; else c.fazer++;
+      if (r.validacao === "V") c.V++; else if (r.validacao === "VCR") c.VCR++; else if (r.validacao === "NV") c.NV++; else c.semVal++;
+    });
+    c.pct = pct(c.fin, c.total);
+    return c;
+  }
+  const barra = v => `<div class="barra"><div class="fundo"><i style="width:${Math.min(100, v)}%;background:${v >= 90 ? "var(--fin)" : v >= 60 ? "#f59e0b" : "var(--atr)"}"></i></div><b>${fmtPct(v)}</b></div>`;
+
+  function desenharPainel() {
+    const rows = filtradas(), c = contar(rows);
+    const k = (cls, rot, val, sub, sit) => `<div class="kpi ${cls}" ${sit ? `data-sit="${sit}" title="Clique para filtrar"` : ""}><div class="k-rot">${rot}</div><div class="k-val">${val}</div><div class="k-sub">${sub || ""}</div></div>`;
+    $("#kpis").innerHTML =
+      k("", "Planejadas", c.total, mesRot(F.mes)) +
+      k("fin", "Finalizadas", c.fin, fmtPct(c.pct) + " do planejado", "Finalizada") +
+      k("and", "Em andamento", c.and, fmtPct(pct(c.and, c.total)), "Em andamento") +
+      k("fazer", "A fazer", c.fazer, "data ainda não chegou", "A fazer") +
+      k("atr", "Atrasadas", c.atr, "data passou e não finalizou", "Atrasada") +
+      k("val", "Validação", (c.V + c.VCR) + " / " + c.NV, `V ${c.V} · VCR ${c.VCR} · <b style="color:var(--erro)">NV ${c.NV}</b>`);
+    $$("#kpis .kpi[data-sit]").forEach(el => el.addEventListener("click", () => { F.sit = F.sit === el.dataset.sit ? "" : el.dataset.sit; $("#f-sit").value = F.sit; desenhar(); }));
+
+    resumoPor("#tab-tec", rows, "tecnico", "Técnico", v => { F.tec = F.tec === v ? "" : v; $("#f-tec").value = F.tec; desenhar(); });
+    resumoPor("#tab-site", rows, "site", "Site", v => { F.site = F.site === v ? "" : v; $("#f-site").value = F.site; desenhar(); }, true);
+
+    // barras por dia (empilhadas por situação)
+    const porDia = {};
+    rows.forEach(r => { if (!r.data) return; (porDia[r.data] = porDia[r.data] || []).push(r); });
+    const dias = diasDoMes(F.mes).filter(d => porDia[d]);
+    const max = Math.max(1, ...dias.map(d => porDia[d].length));
+    const cor = { "Finalizada": "var(--fin)", "Em andamento": "var(--and)", "A fazer": "#94a3b8", "Atrasada": "var(--atr)" };
+    $("#barras-dia").innerHTML = dias.length ? dias.map(d => {
+      const rs = porDia[d], cc = contar(rs);
+      const seg = [["Finalizada", cc.fin], ["Em andamento", cc.and], ["Atrasada", cc.atr], ["A fazer", cc.fazer]].filter(x => x[1])
+        .map(x => `<i style="height:${x[1] / rs.length * 100}%;background:${cor[x[0]]}" title="${x[0]}: ${x[1]}"></i>`).join("");
+      const wd = SEMANA[new Date(d + "T12:00:00").getDay()];
+      return `<div class="bd${d === hojeIso() ? " hoje" : ""}" data-dia="${d}" title="${dataBr(d)} (${wd}) — ${rs.length} planejadas, ${cc.fin} finalizadas"><span class="num">${cc.fin}/${rs.length}</span><div class="pilha" style="height:${rs.length / max * 100}%">${seg}</div><span class="dia">${d.slice(8)}</span></div>`;
+    }).join("") : `<p class="nota">Nada planejado com esses filtros.</p>`;
+    $$("#barras-dia .bd").forEach(el => el.addEventListener("click", () => { DIA_SEL = el.dataset.dia; irPara("agenda"); }));
+  }
+
+  function resumoPor(sel, rows, campo, rotulo, aoClicar, comUf) {
+    const g = {};
+    rows.forEach(r => { const k = r[campo] || "(vazio)"; (g[k] = g[k] || []).push(r); });
+    let lin = Object.keys(g).map(k => { const c = contar(g[k]); return { k, uf: comUf ? Array.from(new Set(g[k].map(r => r.uf).filter(Boolean))).join("/") : "", c }; });
+    const o = ORD[sel] || { col: "total", dir: -1 };
+    const val = l => o.col === "k" ? l.k : o.col === "pct" ? l.c.pct : l.c[o.col];
+    lin.sort((a, b) => { const x = val(a), y = val(b); return (typeof x === "string" ? x.localeCompare(y, "pt-BR") : x - y) * o.dir || a.k.localeCompare(b.k, "pt-BR"); });
+    const cols = [["k", rotulo], ["total", "Planej."], ["fin", "Finaliz."], ["and", "Andam."], ["atr", "Atras."], ["fazer", "A fazer"], ["NV", "NV"], ["pct", "% exec."]];
+    const tot = contar(rows);
+    const el = $(sel);
+    el.innerHTML = `<thead><tr>${cols.map(c => `<th data-col="${c[0]}" class="${c[0] === "k" ? "" : "n"}">${c[1]}${o.col === c[0] ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
+      lin.map(l => `<tr class="clic" data-k="${esc(l.k)}"><td>${esc(l.k)}${l.uf ? ` <span class="tag">${esc(l.uf)}</span>` : ""}</td><td class="n">${l.c.total}</td><td class="n">${l.c.fin}</td><td class="n">${l.c.and || ""}</td><td class="n" style="color:var(--atr);font-weight:700">${l.c.atr || ""}</td><td class="n">${l.c.fazer || ""}</td><td class="n" style="color:var(--erro)">${l.c.NV || ""}</td><td>${barra(l.c.pct)}</td></tr>`).join("") +
+      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.total}</td><td class="n">${tot.fin}</td><td class="n">${tot.and}</td><td class="n">${tot.atr}</td><td class="n">${tot.fazer}</td><td class="n">${tot.NV}</td><td>${barra(tot.pct)}</td></tr></tfoot>`;
+    el.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+      const col = th.dataset.col; ORD[sel] = { col, dir: o.col === col ? -o.dir : (col === "k" ? 1 : -1) }; desenhar();
+    }));
+    el.querySelectorAll("tbody tr").forEach(tr => tr.addEventListener("click", () => aoClicar(tr.dataset.k)));
+  }
+
+  function diasDoMes(mes) {
+    if (!/^\d{4}-\d{2}$/.test(mes)) return [];
+    const [a, m] = mes.split("-").map(Number), n = new Date(a, m, 0).getDate();
+    return Array.from({ length: n }, (_, i) => mes + "-" + String(i + 1).padStart(2, "0"));
+  }
+
+  // ---------------------------------------------------------------- agenda
+  function desenharAgenda() {
+    const rows = filtradas();
+    $("#agenda-titulo").textContent = "Agenda — " + mesRot(F.mes);
+    const porDia = {};
+    rows.forEach(r => { (porDia[r.data] = porDia[r.data] || []).push(r); });
+    const dias = diasDoMes(F.mes);
+    if (!dias.length) { $("#calendario").innerHTML = `<p class="nota">Nenhuma base.</p>`; $("#dia-detalhe").hidden = true; return; }
+    const ini = new Date(dias[0] + "T12:00:00").getDay();
+    let h = SEMANA.map(s => `<div class="cal-cab">${s}</div>`).join("");
+    for (let i = 0; i < ini; i++) h += `<div class="cal-dia fora"></div>`;
+    const ordem = { "Atrasada": 0, "Em andamento": 1, "A fazer": 2, "Finalizada": 3 };
+    dias.forEach(d => {
+      const rs = (porDia[d] || []).slice().sort((a, b) => ordem[a.sit] - ordem[b.sit] || a.site.localeCompare(b.site));
+      const c = contar(rs), wd = SEMANA[new Date(d + "T12:00:00").getDay()];
+      const itens = rs.slice(0, 4).map(r => `<div class="cal-it ${CLS_SIT[r.sit]}" title="${esc(r.site + " — " + r.tecnico + " — " + r.sit)}">${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`).join("");
+      h += `<div class="cal-dia${d === hojeIso() ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${c.fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
+    });
+    const semData = porDia[""] || [];
+    $("#calendario").innerHTML = h;
+    $$("#calendario .cal-dia[data-dia]").forEach(el => el.addEventListener("click", () => { DIA_SEL = DIA_SEL === el.dataset.dia ? "" : el.dataset.dia; desenharAgenda(); }));
+    const det = $("#dia-detalhe");
+    if (DIA_SEL && dias.indexOf(DIA_SEL) >= 0) {
+      const rs = porDia[DIA_SEL] || [];
+      det.hidden = false;
+      det.innerHTML = `<div class="linha-titulo"><h2>${SEMANA[new Date(DIA_SEL + "T12:00:00").getDay()]}, ${dataBr(DIA_SEL)} — ${rs.length} preventiva(s)</h2><button class="bt bt-mini" id="bt-fecha-dia">Fechar</button></div>` +
+        (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "equipamento", "sit", "inicio", "executor", "validacao", "justificativas"]) : `<p class="nota">Nada planejado neste dia.</p>`);
+      $("#bt-fecha-dia").addEventListener("click", () => { DIA_SEL = ""; desenharAgenda(); });
+      det.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else if (semData.length) {
+      det.hidden = false;
+      det.innerHTML = `<h2>Sem data (${semData.length})</h2>` + tabelaLinhas(semData, ["site", "uf", "tecnico", "equipamento", "sit", "validacao"]);
+    } else det.hidden = true;
+  }
+  const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "—";
+
+  // ---------------------------------------------------------------- lista
+  const COLS = {
+    data: ["Data", r => dataBr(r.data)], uf: ["UF", r => esc(r.uf)], site: ["Site", r => `<b>${esc(r.site)}</b>`], pop: ["POP", r => esc(r.pop)],
+    atividade: ["Atividade", r => esc(r.atividade)], tecnico: ["Técnico", r => esc(r.tecnico)], acao: ["Ação", r => esc(r.acao)],
+    periodo: ["Período", r => esc(r.periodo)], empresa: ["Empresa", r => esc(r.empresa)], tipo: ["Tipo", r => esc(r.tipo)], condicao: ["Condição", r => esc(r.condicao)],
+    ciclo: ["Ciclo", r => esc(r.ciclo)], sit: ["Situação", r => pillSit(r.sit)], status: ["Status", r => esc(r.status)],
+    inicio: ["Início (execução)", r => dataBr(r.inicio)], fim: ["Fim", r => dataBr(r.fim)], equipamento: ["Equipamento", r => esc(r.equipamento)],
+    executor: ["Executor", r => esc(r.executor)], validacao: ["Validação", r => pillVal(r.validacao)],
+    justificativas: ["Justificativas", r => esc(r.justificativas === "N/A" ? "" : r.justificativas)], acao_tecnico: ["Ação técnico", r => esc(r.acao_tecnico === "N/A" ? "" : r.acao_tecnico)]
+  };
+  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "inicio", "fim", "equipamento", "executor", "validacao", "justificativas", "acao_tecnico"];
+  function tabelaLinhas(rows, cols, idTab) {
+    const o = ORD[idTab || "_"] || { col: "data", dir: 1 };
+    const v = r => o.col === "sit" ? r.sit : String(r[o.col] == null ? "" : r[o.col]);
+    rows = rows.slice().sort((a, b) => v(a).localeCompare(v(b), "pt-BR") * o.dir || String(a.data).localeCompare(String(b.data)) || a.site.localeCompare(b.site));
+    return `<div class="tabela-rolagem"><table class="tab"${idTab ? ` data-ord="${idTab}"` : ""}><thead><tr>${cols.map(c => `<th data-col="${c}">${COLS[c][0]}${idTab && o.col === c ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
+      rows.map(r => `<tr>${cols.map(c => `<td class="${c === "justificativas" || c === "acao_tecnico" ? "quebra" : c === "equipamento" || c === "executor" ? "medio" : "nw"}">${COLS[c][1](r)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
+  }
+  function desenharLista() {
+    const rows = filtradas();
+    $("#lista-titulo").textContent = `Lista — ${mesRot(F.mes)} (${rows.length})`;
+    const el = $("#tab-lista");
+    const html = tabelaLinhas(rows, COLS_LISTA, "lista");
+    const tmp = document.createElement("div"); tmp.innerHTML = html;
+    el.innerHTML = tmp.querySelector("table").innerHTML;
+    el.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+      const o = ORD.lista || { col: "data", dir: 1 }, col = th.dataset.col;
+      ORD.lista = { col, dir: o.col === col ? -o.dir : 1 }; desenharLista();
+    }));
+  }
+  $("#bt-excel").addEventListener("click", () => {
+    if (!window.XLSX) { alert("Não consegui carregar o leitor de Excel. Atualize a página."); return; }
+    const cab = ["UF", "DATA", "SITE", "POP", "ATIVIDADE", "TÉCNICO", "AÇÃO", "PERIODO", "EMPRESA", "TIPO", "Condição", "CICLO", "Situação", "Início", "Fim", "Equipamento", "Status", "Executor", "Validação", "Justificativas", "Ação Técnico"];
+    const ks = ["uf", "data", "site", "pop", "atividade", "tecnico", "acao", "periodo", "empresa", "tipo", "condicao", "ciclo", "sit", "inicio", "fim", "equipamento", "status", "executor", "validacao", "justificativas", "acao_tecnico"];
+    const rows = filtradas().sort((a, b) => String(a.data).localeCompare(String(b.data)));
+    // data vira número de série do Excel (sem fuso horário), formatada dd/mm/aaaa
+    const dt = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "") ? { t: "n", v: Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 86400000 + 25569, z: "dd/mm/yyyy" } : (s || "");
+    const aoa = [cab].concat(rows.map(r => ks.map(k => (k === "data" || k === "inicio" || k === "fim") ? dt(r[k]) : (r[k] == null ? "" : r[k]))));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = cab.map((c, i) => ({ wch: [5, 11, 12, 10, 10, 20, 15, 9, 15, 11, 11, 16, 13, 11, 11, 30, 13, 26, 9, 40, 40][i] }));
+    ws["!autofilter"] = { ref: "A1:U" + aoa.length };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, MESES_ROT[+F.mes.slice(5) - 1] || "Base");
+    XLSX.writeFile(wb, `Preventiva_Rio_${F.mes}.xlsx`);
+  });
+
+  // ---------------------------------------------------------------- subir base
+  let LIDO = null;   // { wb, regs }
+  const MAPA = [   // cabeçalho da planilha (sem acento, minúsculo) → campo
+    ["uf", h => h === "uf"], ["data", h => h === "data"], ["site", h => h === "site"], ["pop", h => h === "pop"],
+    ["atividade", h => h === "atividade"], ["tecnico", h => h === "tecnico"], ["acao_tecnico", h => h === "acao tecnico"],
+    ["acao", h => h === "acao"], ["periodo", h => h === "periodo"], ["empresa", h => h === "empresa"], ["tipo", h => h === "tipo"],
+    ["condicao", h => h === "condicao"], ["ciclo", h => h === "ciclo"], ["inicio", h => h === "inicio"], ["fim", h => h === "fim"],
+    ["equipamento", h => h === "equipamento"], ["status", h => h === "status"], ["executor", h => h === "executor"],
+    ["validacao", h => h === "validacao"], ["justificativas", h => h === "justificativas" || h === "justificativa"]
+  ];
+  const DATAS = ["data", "inicio", "fim"];
+  function paraIso(v) {
+    if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "number" && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+    const s = String(v).trim();
+    let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    if (m) { const a = m[3].length === 2 ? "20" + m[3] : m[3]; return a + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0"); }
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[0] : s;
+  }
+  function lerAba(nome) {
+    const ws = LIDO.wb.Sheets[nome];
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+    let ic = aoa.findIndex(l => { const hs = l.map(semAc); return hs.indexOf("site") >= 0 && hs.indexOf("data") >= 0; });
+    if (ic < 0) return { erro: `A aba "${nome}" não tem as colunas DATA e SITE.` };
+    const cab = aoa[ic].map(semAc), idx = {};
+    MAPA.forEach(([k, t]) => { const j = cab.findIndex((h, jj) => t(h) && Object.values(idx).indexOf(jj) < 0); if (j >= 0) idx[k] = j; });
+    const regs = [];
+    aoa.slice(ic + 1).forEach(l => {
+      const r = {};
+      Object.keys(idx).forEach(k => { const v = l[idx[k]]; r[k] = DATAS.indexOf(k) >= 0 ? paraIso(v) : String(v == null ? "" : v).trim(); });
+      if (!r.site && !r.data) return;
+      regs.push(r);
+    });
+    const faltam = MAPA.map(x => x[0]).filter(k => !(k in idx));
+    return { regs, faltam };
+  }
+  function mesProvavel(nome, regs) {
+    const cont = {};
+    regs.forEach(r => { if (/^\d{4}-\d{2}/.test(r.data)) { const m = r.data.slice(0, 7); cont[m] = (cont[m] || 0) + 1; } });
+    const top = Object.keys(cont).sort((a, b) => cont[b] - cont[a])[0];
+    if (top) return top;
+    const i = MESES.findIndex(m => semAc(nome).indexOf(m) >= 0);
+    return i >= 0 ? new Date().getFullYear() + "-" + String(i + 1).padStart(2, "0") : hojeIso().slice(0, 7);
+  }
+  $("#arq-base").addEventListener("change", async e => {
+    const f = e.target.files[0]; const msg = $("#msg-base"); msg.textContent = ""; msg.className = "msg";
+    $("#base-opcoes").hidden = true; LIDO = null;
+    if (!f) return;
+    if (!window.XLSX) { msg.textContent = "Não consegui carregar o leitor de Excel. Atualize a página."; msg.className = "msg erro"; return; }
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+      LIDO = { wb, nome: f.name };
+      const abas = wb.SheetNames;
+      const mesAtual = MESES[new Date().getMonth()], mesSeg = MESES[(new Date().getMonth() + 1) % 12];
+      // prefere a aba "Dezembro"; senão a do mês que vem / do mês atual; senão a primeira com DATA e SITE
+      let pref = abas.find(a => semAc(a) === "dezembro") || abas.find(a => semAc(a).indexOf(mesSeg) === 0) || abas.find(a => semAc(a).indexOf(mesAtual) === 0) || abas[0];
+      $("#base-aba").innerHTML = abas.map(a => `<option${a === pref ? " selected" : ""}>${esc(a)}</option>`).join("");
+      previa(true);
+    } catch (err) { msg.textContent = "Não consegui ler a planilha: " + err.message; msg.className = "msg erro"; }
+  });
+  $("#base-aba").addEventListener("change", () => previa(true));
+  $("#base-mes").addEventListener("change", () => previa(false));
+  function previa(acharMes) {
+    const nome = $("#base-aba").value, r = lerAba(nome), pv = $("#base-previa");
+    $("#base-opcoes").hidden = false;
+    if (r.erro) { pv.innerHTML = `<b style="color:var(--erro)">${esc(r.erro)}</b>`; LIDO.regs = null; $("#bt-subir").disabled = true; return; }
+    LIDO.regs = r.regs;
+    if (acharMes) $("#base-mes").value = mesProvavel(nome, r.regs);
+    const mes = $("#base-mes").value;
+    const tecs = new Set(r.regs.map(x => x.tecnico).filter(Boolean)).size, sites = new Set(r.regs.map(x => x.site).filter(Boolean)).size;
+    const fin = r.regs.filter(x => /finaliz/i.test(x.status)).length;
+    const datas = r.regs.map(x => x.data).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    const foraMes = datas.filter(d => d.slice(0, 7) !== mes).length;
+    const ufsEstranhas = Array.from(new Set(r.regs.map(x => x.uf).filter(u => u && !/^[A-Z]{2}$/.test(u))));
+    const jaTem = PREV.filter(x => x.mes === mes).length;
+    pv.innerHTML = `<b>${r.regs.length}</b> preventivas · ${sites} sites · ${tecs} técnicos · ${fin} já finalizadas<br>` +
+      (datas.length ? `Datas de ${dataBr(datas[0])} a ${dataBr(datas[datas.length - 1])}<br>` : "") +
+      `Vai substituir as <b>${jaTem}</b> linhas de <b>${esc(mesRot(mes))}</b> que já estão no sistema.` +
+      (foraMes ? `<br><span class="tag alerta">atenção</span>${foraMes} linha(s) com data fora de ${esc(mesRot(mes))}.` : "") +
+      (ufsEstranhas.length ? `<br><span class="tag alerta">atenção</span>UF estranha: ${ufsEstranhas.map(u => `"${esc(u)}"`).join(", ")} (vai como está).` : "") +
+      (r.faltam.length ? `<br><span class="tag">faltam colunas</span>${r.faltam.join(", ")}` : "");
+    $("#bt-subir").disabled = !r.regs.length;
+  }
+  $("#bt-subir").addEventListener("click", async () => {
+    const msg = $("#msg-base"), mes = $("#base-mes").value;
+    if (!LIDO || !LIDO.regs || !LIDO.regs.length) return;
+    if (!/^\d{4}-\d{2}$/.test(mes)) { msg.textContent = "Escolha o mês da base."; msg.className = "msg erro"; return; }
+    msg.textContent = ""; msg.className = "msg";
+    try {
+      const r = await api("subir_base", { mes, regs: LIDO.regs });
+      F.mes = mes;
+      montarFiltros();
+      msg.textContent = `✅ ${r.r.linhas} preventivas de ${mesRot(mes)} gravadas.`; msg.className = "msg ok";
+      $("#arq-base").value = ""; $("#base-opcoes").hidden = true; LIDO = null;
+    } catch (e) { msg.textContent = (LIDO && LIDO.nome ? LIDO.nome + ": " : "") + "erro ao subir: " + e.message; msg.className = "msg erro"; }
+  });
+
+  // ---------------------------------------------------------------- usuários
+  function desenharUsuarios() {
+    const el = $("#tab-usu");
+    const us = USUARIOS.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR"));
+    el.innerHTML = `<thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th></th></tr></thead><tbody>` +
+      us.map(u => {
+        const eu = String(u.email).toLowerCase() === String(EU.email).toLowerCase();
+        const bl = String(u.bloqueios || "").split(",").filter(Boolean).map(b => `<span class="tag alerta">sem ${b === "bases" ? "subir base" : "usuários"}</span>`).join("");
+        return `<tr><td><b>${esc(u.nome)}</b> ${bl}</td><td>${esc(u.email)}</td><td>${u.perfil === "admin" ? "Administrador" : "Usuário"}</td>` +
+          `<td>${u.ativo ? (u.tem_senha ? "Ativo" : "Ativo · sem senha ainda") : "<span style='color:var(--erro)'>Desativado</span>"}</td>` +
+          `<td style="white-space:nowrap"><button class="bt bt-mini" data-ed="${esc(u.email)}">Editar</button>` +
+          (eu ? "" : ` <button class="bt bt-mini" data-at="${esc(u.email)}" data-v="${u.ativo ? "" : "1"}">${u.ativo ? "Desativar" : "Ativar"}</button> <button class="bt bt-mini" data-zs="${esc(u.email)}">Zerar senha</button>`) + `</td></tr>`;
+      }).join("") + `</tbody>`;
+    el.querySelectorAll("[data-ed]").forEach(b => b.addEventListener("click", () => {
+      const u = USUARIOS.find(x => x.email === b.dataset.ed); if (!u) return;
+      $("#u-email").value = u.email; $("#u-nome").value = u.nome || ""; $("#u-perfil").value = u.perfil === "admin" ? "admin" : "usuario";
+      const bl = String(u.bloqueios || "").split(",");
+      $$("#u-bloq input").forEach(i => { i.checked = bl.indexOf(i.value) >= 0; });
+      const eu = String(u.email).toLowerCase() === String(EU.email).toLowerCase();
+      $("#u-bloq").disabled = eu; $("#u-bloq").title = eu ? "Você não pode bloquear a si mesma." : "";
+      $("#u-email").focus();
+    }));
+    el.querySelectorAll("[data-at]").forEach(b => b.addEventListener("click", () => acaoUsu("ativar_usuario", { dados: { email: b.dataset.at }, ativo: !!b.dataset.v })));
+    el.querySelectorAll("[data-zs]").forEach(b => b.addEventListener("click", () => {
+      if (confirm("Zerar a senha de " + b.dataset.zs + "? A pessoa vai criar outra em 'Primeiro acesso'.")) acaoUsu("zerar_senha", { dados: { email: b.dataset.zs } });
+    }));
+  }
+  async function acaoUsu(acao, extra) {
+    const m = $("#msg-usu");
+    try { await api(acao, extra); m.textContent = "✅ Salvo."; m.className = "msg ok"; desenharUsuarios(); }
+    catch (e) { m.textContent = e.message; m.className = "msg erro"; }
+  }
+  $("#form-usu").addEventListener("submit", e => {
+    e.preventDefault();
+    const bloqueios = $$("#u-bloq input").filter(i => i.checked).map(i => i.value).join(",");
+    acaoUsu("salvar_usuario", { dados: { email: $("#u-email").value.trim(), nome: $("#u-nome").value.trim(), perfil: $("#u-perfil").value, bloqueios } });
+  });
+  $("#form-usu").addEventListener("reset", () => { $("#u-bloq").disabled = false; $("#msg-usu").textContent = ""; });
+
+  // ---------------------------------------------------------------- início
+  (async function iniciar() {
+    if (!SESSAO) { mostrarLogin(); return; }
+    try { await api("dados"); abrirApp(); }
+    catch (e) { if (SESSAO) mostrarLogin(e.message, "erro"); }
+  })();
+})();

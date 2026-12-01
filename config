@@ -1,0 +1,7 @@
+// =====================================================================
+// CONFIGURAÇÃO — endereço do fluxo "Preventiva Rio - API" do Power Automate
+// (copie a "URL HTTP POST" do gatilho do fluxo e cole entre as aspas)
+// =====================================================================
+window.PREV_CONFIG = {
+  API_URL: "COLE_AQUI_A_URL_DO_FLUXO"
+};
