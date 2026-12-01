@@ -51,14 +51,23 @@
   let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null;
   const ORD = {};   // ordenação de cada tabela { col, dir }
 
-  // situação da preventiva: Finalizada · Em andamento · Atrasada (data já passou) · A fazer
+  // situação da preventiva: Finalizada · Parcial · Em andamento · Atrasada (data já passou) · A fazer
+  // Com a coluna Execução (inventário x validação, por site): só é Finalizada quando o site foi 100% executado;
+  // Parcial/Divergente = "Parcial". Sem a coluna (ciclo seguinte ou base antiga): usa o Status da validação.
   function situacao(r) {
+    const ex = semAc(r.execucao);
+    if (ex === "100%") return "Finalizada";
+    if (ex.indexOf("parcial") === 0 || ex.indexOf("divergente") === 0) return "Parcial";
     const s = semAc(r.status);
+    if (ex.indexOf("nao executada") === 0) {
+      if (s.indexOf("andamento") >= 0) return "Em andamento";
+      return r.data && r.data < hojeIso() ? "Atrasada" : "A fazer";
+    }
     if (s.indexOf("finaliz") >= 0 || s.indexOf("conclu") >= 0 || s.indexOf("execut") >= 0) return "Finalizada";
     if (s.indexOf("andamento") >= 0) return "Em andamento";
     return r.data && r.data < hojeIso() ? "Atrasada" : "A fazer";
   }
-  const CLS_SIT = { "Finalizada": "s-fin", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasada": "s-atr" };
+  const CLS_SIT = { "Finalizada": "s-fin", "Parcial": "s-par", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasada": "s-atr" };
   const ROT_VAL = { V: "V · Validada", VCR: "VCR · Validada c/ ressalva", NV: "NV · Não validada", "": "Sem validação" };
   const pillSit = s => `<span class="sit ${CLS_SIT[s] || ""}">${esc(s)}</span>`;
   const pillVal = v => v ? `<span class="val v-${esc(v)}" title="${esc(ROT_VAL[v] || v)}">${esc(v)}</span>` : "";
@@ -68,7 +77,7 @@
     if (d.preventivas) {
       PREV = d.preventivas.map(r => {
         const o = Object.assign({}, r);
-        ["uf", "site", "tecnico", "status", "validacao", "data", "inicio", "fim"].forEach(k => { o[k] = String(o[k] == null ? "" : o[k]).trim(); });
+        ["uf", "site", "tecnico", "status", "validacao", "data", "inicio", "fim", "execucao"].forEach(k => { o[k] = String(o[k] == null ? "" : o[k]).trim(); });
         o.validacao = o.validacao.toUpperCase();
         o.sit = situacao(o);
         return o;
@@ -145,7 +154,7 @@
     opcoes("#f-tec", uniq("tecnico"), "Todos");
     opcoes("#f-site", uniq("site"), "Todos");
     opcoes("#f-uf", uniq("uf"), "Todas");
-    opcoes("#f-sit", ["Finalizada", "Em andamento", "A fazer", "Atrasada", "Pendente (não finalizada)"], "Todas");
+    opcoes("#f-sit", ["Finalizada", "Parcial", "Em andamento", "A fazer", "Atrasada", "Pendente (não finalizada)"], "Todas");
     opcoes("#f-val", ["V", "VCR", "NV", "(sem validação)"], "Todas", v => ROT_VAL[v] || v);
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
@@ -179,10 +188,31 @@
     else if (TELA === "usuarios") desenharUsuarios();
   }
 
+  // ALTERADO: o painel conta por SITE (um site com vários dias planejados conta 1 vez).
+  // Data do site = 1º dia planejado; Data Fim = maior Fim; situação = a do site (Execução 100% = Finalizada).
+  const kSite = s => semAc(s).toUpperCase().replace(/[\s-]/g, "");
+  function porSite(rows) {
+    const g = {};
+    rows.forEach(r => { const k = kSite(r.site) || "?"; (g[k] = g[k] || []).push(r); });
+    return Object.keys(g).map(k => {
+      const rs = g[k].slice().sort((a, b) => String(a.data).localeCompare(String(b.data)));
+      const comData = rs.filter(r => r.data);
+      const u = Object.assign({}, rs[0], {
+        linhas: rs, data: comData.length ? comData[0].data : "",
+        fim: rs.map(r => r.fim).filter(Boolean).sort().pop() || "",
+        validacao: (rs.find(r => r.validacao) || {}).validacao || "",
+        execucao: (rs.find(r => r.execucao) || {}).execucao || "",
+        status: (rs.find(r => r.status) || {}).status || ""
+      });
+      u.sit = situacao(u);
+      return u;
+    });
+  }
   function contar(rows) {
-    const c = { total: rows.length, fin: 0, and: 0, fazer: 0, atr: 0, V: 0, VCR: 0, NV: 0, semVal: 0 };
-    rows.forEach(r => {
-      if (r.sit === "Finalizada") c.fin++; else if (r.sit === "Em andamento") c.and++; else if (r.sit === "Atrasada") c.atr++; else c.fazer++;
+    const us = porSite(rows);
+    const c = { total: us.length, fin: 0, par: 0, and: 0, fazer: 0, atr: 0, V: 0, VCR: 0, NV: 0, semVal: 0 };
+    us.forEach(r => {
+      if (r.sit === "Finalizada") c.fin++; else if (r.sit === "Parcial") c.par++; else if (r.sit === "Em andamento") c.and++; else if (r.sit === "Atrasada") c.atr++; else c.fazer++;
       if (r.validacao === "V") c.V++; else if (r.validacao === "VCR") c.VCR++; else if (r.validacao === "NV") c.NV++; else c.semVal++;
     });
     c.pct = pct(c.fin, c.total);
@@ -227,8 +257,9 @@
   ];
   const diaUtil = d => { const w = new Date(d + "T12:00:00").getDay(); return w !== 0 && w !== 6 && FERIADOS.indexOf(d) < 0; };
 
-  function desenharAcumulado(rows) {
+  function desenharAcumulado(linhas) {
     const ontem = addDia(hojeIso(), -1);
+    const rows = porSite(linhas);   // 1 por site
     const datas = rows.map(r => r.data).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
     const fmtN = n => Number(n).toLocaleString("pt-BR");
     const planejado = rows.length;
@@ -250,9 +281,9 @@
     const cor = p => p >= 100 ? "var(--fin)" : p >= 95 ? "#d97706" : "var(--atr)";
     const p2 = v => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
     $("#kpis-d1").innerHTML = `
-      <div class="kpi"><div class="k-rot">📋 Planejado</div><div class="k-val">${fmtN(planejado)}</div>
+      <div class="kpi"><div class="k-rot">📋 Sites planejados</div><div class="k-val">${fmtN(planejado)}</div>
         <div class="k-sub">${F.ciclo ? "ciclo " + esc(F.ciclo) : "todos os ciclos"} · ${dataBr(ini).slice(0, 5)} a ${dataBr(fim).slice(0, 5)}</div></div>
-      <div class="kpi fin"><div class="k-rot">✅ Realizado / Meta D-1</div>
+      <div class="kpi fin"><div class="k-rot">✅ Sites 100% / Meta D-1</div>
         <div class="k-val"><span style="color:var(--fin)">${fmtN(realD1)}</span> <span style="color:#cbd5e1">|</span> ${fmtN(metaD1)}</div>
         <div class="k-sub">Entrega D-1 <b style="color:${cor(ader)}">${p2(entrega)}</b> · Planejado D-1 <b>${p2(planejado ? metaD1 / planejado * 100 : 0)}</b></div></div>
       <div class="kpi"><div class="k-rot">📅 Dias úteis (D-1)</div>
@@ -264,7 +295,7 @@
         <div class="k-sub">Meta 100% · 2º patamar 95%</div></div>
       <div class="kpi atr"><div class="k-rot">⚠️ Pendentes (D-1)</div>
         <div class="k-val" style="color:var(--atr)">${fmtN(pendD1)}</div>
-        <div class="k-sub">planejadas até ontem e não finalizadas${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div></div>`;
+        <div class="k-sub">sites com 1º dia planejado até ontem e não 100% executados${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div></div>`;
 
     const cv = $("#graf-acum");
     if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
@@ -318,7 +349,8 @@
     desenharAcumulado(rows);
     const k = (cls, rot, val, sub, sit) => `<div class="kpi ${cls}" ${sit ? `data-sit="${sit}" title="Clique para filtrar"` : ""}><div class="k-rot">${rot}</div><div class="k-val">${val}</div><div class="k-sub">${sub || ""}</div></div>`;
     $("#kpis").innerHTML =
-      k("fin", "Finalizadas", c.fin, fmtPct(c.pct) + " do planejado", "Finalizada") +
+      k("fin", "Sites 100%", c.fin, fmtPct(c.pct) + " dos sites · todos os equipamentos", "Finalizada") +
+      k("par", "Parcial", c.par, "faltam equipamentos ou divergentes do inventário", "Parcial") +
       k("and", "Em andamento", c.and, fmtPct(pct(c.and, c.total)), "Em andamento") +
       k("fazer", "A fazer", c.fazer, "data ainda não chegou", "A fazer") +
       k("atr", "Atrasadas", c.atr, "data passou e não finalizou", "Atrasada") +
@@ -331,15 +363,15 @@
     // barras por dia (empilhadas por situação)
     const porDia = {};
     rows.forEach(r => { if (!r.data) return; (porDia[r.data] = porDia[r.data] || []).push(r); });
-    const dias = diasDoMes(F.mes).filter(d => porDia[d]);
-    const max = Math.max(1, ...dias.map(d => porDia[d].length));
-    const cor = { "Finalizada": "var(--fin)", "Em andamento": "var(--and)", "A fazer": "#94a3b8", "Atrasada": "var(--atr)" };
+    const dias = Object.keys(porDia).sort();
+    const max = Math.max(1, ...dias.map(d => contar(porDia[d]).total));
+    const cor = { "Finalizada": "var(--fin)", "Parcial": "#f59e0b", "Em andamento": "var(--and)", "A fazer": "#94a3b8", "Atrasada": "var(--atr)" };
     $("#barras-dia").innerHTML = dias.length ? dias.map(d => {
       const rs = porDia[d], cc = contar(rs);
-      const seg = [["Finalizada", cc.fin], ["Em andamento", cc.and], ["Atrasada", cc.atr], ["A fazer", cc.fazer]].filter(x => x[1])
-        .map(x => `<i style="height:${x[1] / rs.length * 100}%;background:${cor[x[0]]}" title="${x[0]}: ${x[1]}"></i>`).join("");
+      const seg = [["Finalizada", cc.fin], ["Parcial", cc.par], ["Em andamento", cc.and], ["Atrasada", cc.atr], ["A fazer", cc.fazer]].filter(x => x[1])
+        .map(x => `<i style="height:${x[1] / cc.total * 100}%;background:${cor[x[0]]}" title="${x[0]}: ${x[1]}"></i>`).join("");
       const wd = SEMANA[new Date(d + "T12:00:00").getDay()];
-      return `<div class="bd${d === hojeIso() ? " hoje" : ""}" data-dia="${d}" title="${dataBr(d)} (${wd}) — ${rs.length} planejadas, ${cc.fin} finalizadas"><span class="num">${cc.fin}/${rs.length}</span><div class="pilha" style="height:${rs.length / max * 100}%">${seg}</div><span class="dia">${d.slice(8)}</span></div>`;
+      return `<div class="bd${d === hojeIso() ? " hoje" : ""}" data-dia="${d}" title="${dataBr(d)} (${wd}) — ${cc.total} site(s) planejados, ${cc.fin} com 100%"><span class="num">${cc.fin}/${cc.total}</span><div class="pilha" style="height:${cc.total / max * 100}%">${seg}</div><span class="dia">${d.slice(8)}</span></div>`;
     }).join("") : `<p class="nota">Nada planejado com esses filtros.</p>`;
     $$("#barras-dia .bd").forEach(el => el.addEventListener("click", () => { DIA_SEL = el.dataset.dia; irPara("agenda"); }));
   }
@@ -351,12 +383,12 @@
     const o = ORD[sel] || { col: "total", dir: -1 };
     const val = l => o.col === "k" ? l.k : o.col === "pct" ? l.c.pct : l.c[o.col];
     lin.sort((a, b) => { const x = val(a), y = val(b); return (typeof x === "string" ? x.localeCompare(y, "pt-BR") : x - y) * o.dir || a.k.localeCompare(b.k, "pt-BR"); });
-    const cols = [["k", rotulo], ["total", "Planej."], ["fin", "Finaliz."], ["and", "Andam."], ["atr", "Atras."], ["fazer", "A fazer"], ["NV", "NV"], ["pct", "% exec."]];
+    const cols = [["k", rotulo], ["total", "Sites"], ["fin", "100%"], ["par", "Parcial"], ["and", "Andam."], ["atr", "Atras."], ["fazer", "A fazer"], ["NV", "NV"], ["pct", "% exec."]];
     const tot = contar(rows);
     const el = $(sel);
     el.innerHTML = `<thead><tr>${cols.map(c => `<th data-col="${c[0]}" class="${c[0] === "k" ? "" : "n"}">${c[1]}${o.col === c[0] ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
-      lin.map(l => `<tr class="clic" data-k="${esc(l.k)}"><td>${esc(l.k)}${l.uf ? ` <span class="tag">${esc(l.uf)}</span>` : ""}</td><td class="n">${l.c.total}</td><td class="n">${l.c.fin}</td><td class="n">${l.c.and || ""}</td><td class="n" style="color:var(--atr);font-weight:700">${l.c.atr || ""}</td><td class="n">${l.c.fazer || ""}</td><td class="n" style="color:var(--erro)">${l.c.NV || ""}</td><td>${barra(l.c.pct)}</td></tr>`).join("") +
-      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.total}</td><td class="n">${tot.fin}</td><td class="n">${tot.and}</td><td class="n">${tot.atr}</td><td class="n">${tot.fazer}</td><td class="n">${tot.NV}</td><td>${barra(tot.pct)}</td></tr></tfoot>`;
+      lin.map(l => `<tr class="clic" data-k="${esc(l.k)}"><td>${esc(l.k)}${l.uf ? ` <span class="tag">${esc(l.uf)}</span>` : ""}</td><td class="n">${l.c.total}</td><td class="n">${l.c.fin}</td><td class="n" style="color:#b45309">${l.c.par || ""}</td><td class="n">${l.c.and || ""}</td><td class="n" style="color:var(--atr);font-weight:700">${l.c.atr || ""}</td><td class="n">${l.c.fazer || ""}</td><td class="n" style="color:var(--erro)">${l.c.NV || ""}</td><td>${barra(l.c.pct)}</td></tr>`).join("") +
+      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.total}</td><td class="n">${tot.fin}</td><td class="n">${tot.par}</td><td class="n">${tot.and}</td><td class="n">${tot.atr}</td><td class="n">${tot.fazer}</td><td class="n">${tot.NV}</td><td>${barra(tot.pct)}</td></tr></tfoot>`;
     el.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
       const col = th.dataset.col; ORD[sel] = { col, dir: o.col === col ? -o.dir : (col === "k" ? 1 : -1) }; desenhar();
     }));
@@ -419,9 +451,11 @@
     ciclo: ["Ciclo", r => esc(r.ciclo)], sit: ["Situação", r => pillSit(r.sit)], status: ["Status", r => esc(r.status)],
     inicio: ["Início (execução)", r => dataBr(r.inicio)], fim: ["Fim", r => dataBr(r.fim)], equipamento: ["Equipamento", r => esc(r.equipamento)],
     executor: ["Executor", r => esc(r.executor)], validacao: ["Validação", r => pillVal(r.validacao)],
+    execucao: ["Execução (equip.)", r => r.execucao ? `<span class="sit ${CLS_SIT[situacao({ execucao: r.execucao })] || ""}">${esc(r.execucao.replace("Divergente (equipamentos da validação diferentes do inventário)", "Divergente"))}</span>` + (r.equip_cad ? ` <small>${esc(r.equip_fin || 0)}/${esc(r.equip_cad)}</small>` : "") : ""],
+    equip_faltando: ["Equip. faltando", r => esc(r.equip_faltando)],
     justificativas: ["Justificativas", r => esc(r.justificativas === "N/A" ? "" : r.justificativas)], acao_tecnico: ["Ação técnico", r => esc(r.acao_tecnico === "N/A" ? "" : r.acao_tecnico)]
   };
-  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "inicio", "fim", "equipamento", "executor", "validacao", "justificativas", "acao_tecnico"];
+  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "execucao", "equip_faltando", "inicio", "fim", "equipamento", "executor", "validacao", "justificativas", "acao_tecnico"];
   function tabelaLinhas(rows, cols, idTab) {
     const o = ORD[idTab || "_"] || { col: "data", dir: 1 };
     const v = r => o.col === "sit" ? r.sit : String(r[o.col] == null ? "" : r[o.col]);
@@ -465,7 +499,9 @@
     ["acao", h => h === "acao"], ["periodo", h => h === "periodo"], ["empresa", h => h === "empresa"], ["tipo", h => h === "tipo"],
     ["condicao", h => h === "condicao"], ["ciclo", h => h === "ciclo"], ["inicio", h => h === "inicio"], ["fim", h => h === "fim"],
     ["equipamento", h => h === "equipamento"], ["status", h => h === "status"], ["executor", h => h === "executor"],
-    ["validacao", h => h === "validacao"], ["justificativas", h => h === "justificativas" || h === "justificativa"]
+    ["validacao", h => h === "validacao"], ["justificativas", h => h === "justificativas" || h === "justificativa"],
+    ["execucao", h => h === "execucao"], ["equip_cad", h => h === "equip. cadastrados"], ["equip_fin", h => h === "equip. finalizados"],
+    ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"]
   ];
   const DATAS = ["data", "inicio", "fim"];
   function paraIso(v) {
