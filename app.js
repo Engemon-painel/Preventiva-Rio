@@ -372,6 +372,7 @@
 
     resumoPor("#tab-tec", rows, "tecnico", "Técnico", v => { F.tec = F.tec === v ? "" : v; $("#f-tec").value = F.tec; desenhar(); });
     desenharExecutores(rows);
+    desenharParciais(rows);
     resumoPor("#tab-site", rows, "site", "Site", v => { F.site = F.site === v ? "" : v; $("#f-site").value = F.site; desenhar(); }, true);
 
     // ALTERADO: GRÁFICO por dia (data da base): barras empilhadas de equipamentos do inventário dos sites planejados no dia
@@ -476,24 +477,50 @@
     let lin = Object.values(g);
     const semDados = !us.some(u => u.executores || u.executores_pend);
     $("#nota-exec").textContent = semDados ? "A base ainda não tem a coluna Executores — atualize as consultas no Excel e suba a base de novo." :
-      "Produtividade do que já foi executado: equipamentos Finalizados na validação no ciclo (Data Fim), pela coluna Executor. Um site com mais de um executor conta para cada um.";
+      "Equipamentos do inventário finalizados na validação no ciclo, pela coluna Executor. Passe o mouse em \"Falta equip.\" para ver os sites.";
     const o = ORD["#tab-exec"] || { col: "eq", dir: -1 };
     const media = x => x.sites.size ? x.eq / x.sites.size : 0;
     const v = x => o.col === "n" ? x.n : o.col === "sites" ? x.sites.size : o.col === "s100" ? x.s100.size : o.col === "med" ? media(x) : o.col === "falta" ? x.falta.size : x.eq;
     if (o.col === "part") o.col = "eq";
     lin.sort((a, b) => { const p = v(a), q = v(b); return (typeof p === "string" ? p.localeCompare(q, "pt-BR") : p - q) * o.dir || a.n.localeCompare(b.n, "pt-BR"); });
     // só o que JÁ FOI EXECUTADO (finalizado na validação no ciclo)
-    const cols = [["n", "Executor"], ["sites", "Sites executados"], ["eq", "Equip. executados"], ["med", "Equip. por site"], ["s100", "Sites 100%"], ["falta", "Visitou e ainda falta equip."], ["part", "% do total"]];
+    const cols = [["n", "Executor"], ["sites", "Sites"], ["eq", "Equip."], ["s100", "100%"], ["falta", "Falta equip."], ["part", "% total"]];
     const tot = { sites: new Set(), eq: 0, s100: new Set(), falta: new Set() };
     lin.forEach(x => { x.sites.forEach(s => tot.sites.add(s)); tot.eq += x.eq; x.s100.forEach(s => tot.s100.add(s)); x.falta.forEach(s => tot.falta.add(s)); });
     const f1 = n => n.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
     el.innerHTML = `<thead><tr>${cols.map(c => `<th data-col="${c[0]}" class="${c[0] === "n" ? "" : "n"}">${c[1]}${o.col === c[0] ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
-      (lin.length ? lin.map(x => `<tr title="${esc(Array.from(x.sites).join(", "))}"><td>${esc(nomeBonito(x.n))}</td><td class="n">${x.sites.size}</td><td class="n"><b>${x.eq}</b></td><td class="n">${f1(media(x))}</td><td class="n" style="color:var(--fin)">${x.s100.size || ""}</td><td class="n" style="color:#b45309" title="${esc(Array.from(x.falta).join(", "))}">${x.falta.size ? `${x.falta.size} site(s) · faltam ${x.faltaEq} equip.` : ""}</td><td><div class="barra"><div class="fundo"><i style="width:${Math.min(100, pct(x.eq, tot.eq) * 3)}%;background:var(--pri)"></i></div><b>${fmtPct(pct(x.eq, tot.eq))}</b></div></td></tr>`).join("")
-        : `<tr><td colspan="7" class="nota">Nenhum executor com esses filtros.</td></tr>`) +
-      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.sites.size}</td><td class="n">${tot.eq}</td><td class="n">${f1(tot.sites.size ? tot.eq / tot.sites.size : 0)}</td><td class="n">${tot.s100.size}</td><td class="n">${tot.falta.size} site(s)</td><td></td></tr></tfoot>`;
+      (lin.length ? lin.map(x => `<tr title="${esc(Array.from(x.sites).join(", "))}"><td>${esc(nomeBonito(x.n))}</td><td class="n">${x.sites.size}</td><td class="n"><b>${x.eq}</b></td><td class="n" style="color:var(--fin)">${x.s100.size || ""}</td><td class="n" style="color:#b45309" title="${esc(Array.from(x.falta).join(", "))}">${x.falta.size ? `${x.falta.size} site(s) · ${x.faltaEq} eq.` : ""}</td><td class="n">${fmtPct(pct(x.eq, tot.eq))}</td></tr>`).join("")
+        : `<tr><td colspan="6" class="nota">Nenhum executor com esses filtros.</td></tr>`) +
+      `</tbody><tfoot><tr><td>Total (${lin.length})</td><td class="n">${tot.sites.size}</td><td class="n">${tot.eq}</td><td class="n">${tot.s100.size}</td><td class="n">${tot.falta.size} site(s)</td><td></td></tr></tfoot>`;
     el.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
       const col = th.dataset.col; ORD["#tab-exec"] = { col, dir: o.col === col ? -o.dir : (col === "n" ? 1 : -1) }; desenhar();
     }));
+  }
+
+  // ---------------------------------------------------------------- sites PARCIAIS: data programada (no mês) · feitos · faltam
+  function desenharParciais(rows) {
+    const el = $("#tab-parc"); if (!el) return;
+    const ini = F.mes + "-01";
+    const us = porSite(rows).filter(u => u.sit === "Parcial");
+    const lin = us.map(u => {
+      const ds = Array.from(new Set(u.linhas.map(r => r.data).filter(Boolean))).sort();
+      const doMes = ds.filter(d => d >= ini), antes = ds.filter(d => d < ini);
+      const prox = doMes.find(d => d >= hojeIso()) || "";
+      return { u, doMes, antes, prox, falta: Math.max(0, (u.equip_cad || 0) - (u.equip_fin || 0)) };
+    }).sort((a, b) => (a.doMes.length ? 1 : 0) - (b.doMes.length ? 1 : 0) || String(a.prox || "9").localeCompare(String(b.prox || "9")) || b.falta - a.falta);
+    const dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
+    const semData = lin.filter(l => !l.doMes.length).length;
+    $("#nota-parc").innerHTML = lin.length ? `${lin.length} site(s) parcial(is)` + (semData ? ` · <b style="color:var(--atr)">${semData} sem data em ${esc(mesRot(F.mes).split("/")[0].toLowerCase())}</b> — precisam ser reprogramados` : "") : "";
+    el.innerHTML = `<thead><tr><th>Site</th><th>Data programada</th><th class="n" title="equipamentos do inventário do site">Equip. no inventário</th><th class="n">Equip. executados</th><th class="n">Equip. faltando</th></tr></thead><tbody>` +
+      (lin.length ? lin.map(l => `<tr title="${esc(l.u.equip_faltando ? "Faltam: " + l.u.equip_faltando : "")}">
+        <td><b>${esc(l.u.site)}</b>${/^divergente/i.test(l.u.execucao) ? ' <span class="tag alerta" title="equipamentos da validação diferentes do inventário">diverg.</span>' : ""}</td>
+        <td>${l.doMes.length ? l.doMes.map(d => `<span class="${d === l.prox ? "dt-prox" : d < hojeIso() ? "dt-pass" : ""}">${dd(d)}</span>`).join(" ") : `<span class="sit s-atr">sem data em ${esc(mesRot(F.mes).split("/")[0].toLowerCase())}</span>`}
+          ${l.antes.length ? `<br><small class="nota">começou ${l.antes.map(dd).join(", ")}</small>` : ""}</td>
+        <td class="n">${l.u.equip_cad || 0}</td>
+        <td class="n" style="color:var(--fin);font-weight:700">${l.u.equip_fin || 0}</td>
+        <td class="n" style="color:var(--atr);font-weight:700">${l.falta}</td></tr>`).join("")
+        : `<tr><td colspan="5" class="nota">Nenhum site parcial com esses filtros.</td></tr>`) +
+      (lin.length ? `</tbody><tfoot><tr><td>Total (${lin.length})</td><td></td><td class="n">${lin.reduce((t, l) => t + (l.u.equip_cad || 0), 0)}</td><td class="n">${lin.reduce((t, l) => t + (l.u.equip_fin || 0), 0)}</td><td class="n">${lin.reduce((t, l) => t + l.falta, 0)}</td></tr></tfoot>` : "</tbody>");
   }
 
   function diasDoMes(mes) {
