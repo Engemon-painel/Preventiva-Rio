@@ -556,16 +556,21 @@
     equip_faltando: ["Equip. faltando", r => esc(r.equip_faltando)],
     data_conclusao: ["Concluído em (inventário 100%)", r => dataBr(r.data_conclusao)],
     // quem executou no site (todos os equipamentos finalizados no ciclo), ex.: "Josenildo (20) ; Ronaldo (12)"
-    executores: ["Executores (equip.)", r => r.executores ? esc(lerExec(r.executores).map(([n, q]) => nomeBonito(n) + " (" + q + ")").join(" · ")) : esc(r.executor)],
+    // compacto: "5 executores · 32 equip." — passe o mouse para ver todos
+    executores: ["Todos os executores", r => {
+      const l = lerExec(r.executores); if (!l.length) return "";
+      const tot = l.reduce((t, x) => t + x[1], 0);
+      return `<span title="${esc(l.map(([n, q]) => nomeBonito(n) + " (" + q + ")").join("\n"))}" style="cursor:help;border-bottom:1px dotted #94a3b8">${l.length} executor${l.length > 1 ? "es" : ""} · ${tot} equip.</span>`;
+    }],
     justificativas: ["Justificativas", r => esc(r.justificativas === "N/A" ? "" : r.justificativas)], acao_tecnico: ["Ação técnico", r => esc(r.acao_tecnico === "N/A" ? "" : r.acao_tecnico)]
   };
-  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "execucao", "data_conclusao", "equip_faltando", "executores", "validacao", "justificativas", "acao_tecnico"];
+  const COLS_LISTA = ["data", "uf", "site", "pop", "atividade", "tecnico", "acao", "periodo", "ciclo", "sit", "execucao", "data_conclusao", "equip_faltando", "inicio", "fim", "equipamento", "executor", "executores", "validacao", "justificativas", "acao_tecnico"];
   function tabelaLinhas(rows, cols, idTab) {
     const o = ORD[idTab || "_"] || { col: "data", dir: 1 };
     const v = r => o.col === "sit" ? r.sit : String(r[o.col] == null ? "" : r[o.col]);
     rows = rows.slice().sort((a, b) => v(a).localeCompare(v(b), "pt-BR") * o.dir || String(a.data).localeCompare(String(b.data)) || a.site.localeCompare(b.site));
     return `<div class="tabela-rolagem"><table class="tab"${idTab ? ` data-ord="${idTab}"` : ""}><thead><tr>${cols.map(c => `<th data-col="${c}">${COLS[c][0]}${idTab && o.col === c ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
-      rows.map(r => `<tr>${cols.map(c => `<td class="${c === "justificativas" || c === "acao_tecnico" ? "quebra" : c === "equipamento" || c === "executor" || c === "executores" || c === "equip_faltando" ? "medio" : "nw"}">${COLS[c][1](r)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
+      rows.map(r => `<tr>${cols.map(c => `<td class="${c === "justificativas" || c === "acao_tecnico" ? "quebra" : c === "equipamento" || c === "executor" || c === "equip_faltando" ? "medio" : "nw"}">${COLS[c][1](r)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
   }
   function desenharLista() {
     const rows = filtradas();
