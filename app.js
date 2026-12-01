@@ -192,11 +192,10 @@
 
   // ---------------------------------------------------------------- Realizado x Meta acumulado (D-1)
   // Planejado acumulado = preventivas com DATA planejada até o dia.
-  // Realizado acumulado = das planejadas até o dia, quantas estão Finalizadas (conta pela DATA planejada;
-  // a validação é por site, então a data de execução se repete em todas as linhas do site e não serve para o dia a dia).
-  // D-1 = até ontem: Meta D-1 = planejado até ontem; Realizado D-1 = dessas, as finalizadas.
+  // Realizado acumulado = Finalizadas pela DATA FIM da validação (sem Data Fim: usa a DATA planejada).
+  // D-1 = até ontem: Meta D-1 = planejado até ontem; Realizado D-1 = finalizadas com Data Fim até ontem.
   let GRAF_ACUM = null;
-  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : /^\d{4}-\d{2}-\d{2}/.test(r.inicio) ? r.inicio : r.data || "").slice(0, 10);
+  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : r.data || "").slice(0, 10);
   function addDia(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   // "16-NOV À 15-DEZ" -> { ini: "2026-11-16", fim: "2026-12-15" } (o ano vem das datas das linhas do ciclo)
   const SIG = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
@@ -235,8 +234,8 @@
     const planejado = rows.length;
     const metaD1 = rows.filter(r => r.data && r.data <= ontem).length;
     const fins = rows.filter(r => r.sit === "Finalizada");
-    const realD1 = fins.filter(r => r.data && r.data <= ontem).length;
-    const adiantadas = fins.length - realD1;   // finalizadas que estavam planejadas para hoje ou depois
+    const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
+    const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
     const pendD1 = rows.filter(r => r.data && r.data <= ontem && r.sit !== "Finalizada").length;
     const ader = metaD1 ? realD1 / metaD1 * 100 : 0, entrega = planejado ? realD1 / planejado * 100 : 0;
     const saldo = realD1 - metaD1;
@@ -265,14 +264,15 @@
         <div class="k-sub">Meta 100% · 2º patamar 95%</div></div>
       <div class="kpi atr"><div class="k-rot">⚠️ Pendentes (D-1)</div>
         <div class="k-val" style="color:var(--atr)">${fmtN(pendD1)}</div>
-        <div class="k-sub">planejadas até ontem e não finalizadas${adiantadas ? `<br><span style="color:var(--fin)">+ ${fmtN(adiantadas)} já finalizada(s) antes da data planejada</span>` : ""}</div></div>`;
+        <div class="k-sub">planejadas até ontem e não finalizadas${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div></div>`;
 
     const cv = $("#graf-acum");
     if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
     const planDia = {}, realDia = {};
     rows.forEach(r => { if (r.data) planDia[r.data] = (planDia[r.data] || 0) + 1; });
-    fins.forEach(r => { if (r.data) realDia[r.data] = (realDia[r.data] || 0) + 1; });
-    let ap = 0, ar = 0;
+    let antes = 0;   // Data Fim antes do 1º dia do gráfico entra no ponto inicial
+    fins.forEach(r => { const d = dataExec(r); if (!d) return; if (d < ini) antes++; else realDia[d] = (realDia[d] || 0) + 1; });
+    let ap = 0, ar = antes;
     const plan = [], real = [];
     dias.forEach(d => { ap += planDia[d] || 0; ar += realDia[d] || 0; plan.push(ap); real.push(d <= ontem ? ar : null); });
     const rot = dias.map(d => d.slice(8, 10) + "/" + d.slice(5, 7));
