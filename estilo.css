@@ -154,3 +154,14 @@ fieldset.campo legend{margin-bottom:4px}
 .s-par{background:#fef3c7;color:#92400e}
 .kpi.par{border-left-color:#f59e0b}
 .legenda .s-par{display:inline-block}
+
+/* dia a dia: sites e equipamentos */
+#barras-dia.dia-a-dia{display:flex;gap:8px;overflow-x:auto;align-items:flex-start;height:auto;padding:4px 0 8px}
+.dd{flex:0 0 132px;border:1px solid var(--linha);border-radius:10px;padding:6px;background:#fff;display:flex;flex-direction:column;gap:4px}
+.dd.hoje{border:2px solid var(--pri)}
+.dd-cab{cursor:pointer;font-size:13px}
+.dd-cab small{color:var(--texto2);font-weight:700}
+.dd-res{font-size:11px;color:var(--texto2);font-weight:600;border-bottom:1px solid #eef2f7;padding-bottom:4px}
+.dd-site{display:flex;justify-content:space-between;gap:4px;font-size:11px;padding:3px 6px;border-radius:6px}
+.dd-site b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd-site span{white-space:nowrap;font-weight:700}
