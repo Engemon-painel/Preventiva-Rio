@@ -370,7 +370,7 @@
       k("val", "Validação", (c.V + c.VCR) + " / " + c.NV, `V ${c.V} · VCR ${c.VCR} · <b style="color:var(--erro)">NV ${c.NV}</b>`);
     $$("#kpis .kpi[data-sit]").forEach(el => el.addEventListener("click", () => { F.sit = F.sit === el.dataset.sit ? "" : el.dataset.sit; $("#f-sit").value = F.sit; desenhar(); }));
 
-    resumoPor("#tab-tec", rows, "tecnico", "Técnico", v => { F.tec = F.tec === v ? "" : v; $("#f-tec").value = F.tec; desenhar(); });
+    if ($("#tab-tec")) resumoPor("#tab-tec", rows, "tecnico", "Técnico", v => { F.tec = F.tec === v ? "" : v; $("#f-tec").value = F.tec; desenhar(); });
     desenharExecutores(rows);
     desenharParciais(rows);
     resumoPor("#tab-site", rows, "site", "Site", v => { F.site = F.site === v ? "" : v; $("#f-site").value = F.site; desenhar(); }, true);
@@ -540,17 +540,37 @@
     const ini = new Date(dias[0] + "T12:00:00").getDay();
     let h = SEMANA.map(s => `<div class="cal-cab">${s}</div>`).join("");
     for (let i = 0; i < ini; i++) h += `<div class="cal-dia fora"></div>`;
-    const ordem = { "Atrasada": 0, "Em andamento": 1, "A fazer": 2, "Finalizada": 3 };
+    const ordem = { "Atrasada": 0, "Em andamento": 1, "Parcial": 1, "A fazer": 2, "Finalizada": 3 };
+    // ALTERADO (03/12/2026): ATRASADOS = sites do ciclo que não estão 100% e cuja ÚLTIMA data planejada já passou
+    //   (inclui os de novembro que estão fora do calendário). No calendário esses sites ficam em vermelho.
+    const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
+    const atrasados = porSite(rows).map(u => {
+      const ds = u.linhas.map(r => r.data).filter(Boolean).sort();
+      return Object.assign(u, { ultima: ds[ds.length - 1] || "" });
+    }).filter(u => u.sit !== "Finalizada" && u.ultima && u.ultima < hoje)
+      .sort((a, b) => a.ultima.localeCompare(b.ultima) || a.site.localeCompare(b.site));
+    const kAtr = new Set(atrasados.map(u => kSite(u.site)));
+    const sitDia = (r, d) => kAtr.has(kSite(r.site)) && d < hoje ? "Atrasada" : r.sit;
+    const boxA = $("#agenda-atr");
+    if (atrasados.length) {
+      boxA.hidden = false;
+      boxA.innerHTML = `<div class="atr-tit">⚠️ Atrasados — ${atrasados.length} site(s) com a última data já vencida e não 100%</div><div class="atr-lista">` +
+        atrasados.map(u => `<button class="atr-it" data-dia="${u.ultima}" title="${esc(u.site + " — " + u.tecnico + (u.equip_faltando ? "\nFalta: " + u.equip_faltando : ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.tecnico))} <small>· ${dd(u.ultima)}${u.equip_cad ? " · " + (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : ""}</small></button>`).join("") + `</div>`;
+    } else { boxA.hidden = true; boxA.innerHTML = ""; }
     dias.forEach(d => {
-      const rs = (porDia[d] || []).slice().sort((a, b) => ordem[a.sit] - ordem[b.sit] || a.site.localeCompare(b.site));
+      const rs = (porDia[d] || []).slice().sort((a, b) => ordem[sitDia(a, d)] - ordem[sitDia(b, d)] || a.site.localeCompare(b.site));
       const c = contar(rs), wd = SEMANA[new Date(d + "T12:00:00").getDay()];
-      const itens = rs.slice(0, 4).map(r => `<div class="cal-it ${CLS_SIT[r.sit]}" title="${esc(r.site + " — " + r.tecnico + " — " + r.sit)}">${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`).join("");
+      const itens = rs.slice(0, 4).map(r => { const st = sitDia(r, d); return `<div class="cal-it ${CLS_SIT[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + st)}">${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`; }).join("");
       h += `<div class="cal-dia${d === hojeIso() ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${c.fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
     // preventivas com data fora do mês (ex.: pendentes do planejamento anterior, mesmo ciclo) ou sem data
     const fora = rows.filter(r => dias.indexOf(r.data) < 0);
     $("#calendario").innerHTML = h;
     $$("#calendario .cal-dia[data-dia]").forEach(el => el.addEventListener("click", () => { DIA_SEL = DIA_SEL === el.dataset.dia ? "" : el.dataset.dia; desenharAgenda(); }));
+    $$("#agenda-atr .atr-it").forEach(el => el.addEventListener("click", () => {
+      if (dias.indexOf(el.dataset.dia) >= 0) { DIA_SEL = el.dataset.dia; desenharAgenda(); }
+      else { const f = $("#fora-mes"); if (!f.hidden) f.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    }));
     const det = $("#dia-detalhe");
     if (DIA_SEL && dias.indexOf(DIA_SEL) >= 0) {
       const rs = porDia[DIA_SEL] || [];
