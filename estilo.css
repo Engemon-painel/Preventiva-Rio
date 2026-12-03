@@ -165,3 +165,14 @@ fieldset.campo legend{margin-bottom:4px}
 .dd-site{display:flex;justify-content:space-between;gap:4px;font-size:11px;padding:3px 6px;border-radius:6px}
 .dd-site b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dd-site span{white-space:nowrap;font-weight:700}
+
+.dt-prox{background:var(--pri);color:#fff;border-radius:5px;padding:0 5px;font-weight:700}
+.dt-pass{color:#94a3b8;text-decoration:line-through}
+
+/* atrasados na agenda */
+.agenda-atr{border:1px solid #fecaca;background:#fef2f2;border-radius:10px;padding:10px 12px;margin:8px 0 12px}
+.atr-tit{font-weight:700;color:#991b1b;font-size:13px;margin-bottom:8px}
+.atr-lista{display:flex;flex-wrap:wrap;gap:6px}
+.atr-it{border:1px solid #fca5a5;background:#fee2e2;color:#7f1d1d;border-radius:6px;padding:3px 8px;font-size:12px;cursor:pointer;font-family:inherit}
+.atr-it:hover{background:#fecaca}
+.atr-it small{color:#991b1b}
