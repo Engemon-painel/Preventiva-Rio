@@ -48,7 +48,7 @@
   // ---------------------------------------------------------------- estado
   let EU = null, PREV = [], USUARIOS = [];
   const F = { mes: "", folha: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
-  let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null;
+  let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null, FOLHA_AUTO = false;
   const ORD = {};   // ordenação de cada tabela { col, dir }
 
   // situação da preventiva: Finalizada · Parcial · Em andamento · Atrasada (data já passou) · A fazer
@@ -78,6 +78,8 @@
       PREV = d.preventivas.map(r => {
         const o = Object.assign({}, r);
         ["uf", "site", "tecnico", "status", "validacao", "data", "inicio", "fim", "execucao"].forEach(k => { o[k] = String(o[k] == null ? "" : o[k]).trim(); });
+        // datas que chegaram como número do Excel (ex.: "46374" = 18/12/2026)
+        ["data", "inicio", "fim", "data_conclusao"].forEach(k => { const v = String(o[k] == null ? "" : o[k]).trim(); o[k] = /^\d{5}(\.\d+)?$/.test(v) && +v > 20000 && +v < 80000 ? new Date(Math.round((+v - 25569) * 86400000)).toISOString().slice(0, 10) : v; });
         o.validacao = o.validacao.toUpperCase();
         o.sit = situacao(o);
         return o;
@@ -148,7 +150,8 @@
     }
     elM.value = F.mes;
     // FOLHA (15 a 14): sites que chegaram a 100% dentro da folha, pela data de conclusão
-    const fols = Array.from(new Set(sitesFinalizados().map(x => folhaDe(x.dt)).filter(Boolean))).sort().reverse();
+    const fols = Array.from(new Set(sitesFinalizados().map(x => folhaDe(x.dt)).concat(PREV.map(r => folhaDe(r.data))).filter(Boolean))).sort().reverse();
+    if (!FOLHA_AUTO) { FOLHA_AUTO = true; const fa = folhaDe(addDia(hojeIso(), -1)); if (fols.indexOf(fa) >= 0) F.folha = fa; }   // abre na folha atual
     if (F.folha && fols.indexOf(F.folha) < 0) F.folha = "";
     $("#f-folha").innerHTML = `<option value="">Todas (usa o Mês)</option>` + fols.map(f => `<option value="${f}">${esc(folhaRot(f))}</option>`).join("");
     $("#f-folha").value = F.folha;
@@ -156,7 +159,7 @@
     const doMes = PREV.filter(r => r.mes === F.mes);
     const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
     opcoes("#f-ciclo", uniq("ciclo"), "Todos");
-    if (CICLO_AUTO !== F.mes) { CICLO_AUTO = F.mes; F.ciclo = cicloAtual(doMes); }
+    // tudo pela DATA: não escolhe ciclo sozinho (o filtro Ciclo continua disponível)
     opcoes("#f-tec", uniq("tecnico"), "Todos");
     opcoes("#f-site", uniq("site"), "Todos");
     opcoes("#f-uf", uniq("uf"), "Todas");
@@ -165,7 +168,7 @@
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
     const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
-    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: só os sites que chegaram a 100% nesse período, pela data de conclusão (começou na folha anterior e terminou nesta = conta nesta). Mês e ciclo não valem enquanto a folha estiver escolhida.`; return; }
+    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: planejado = sites com 1º dia na folha; realizado = sites que chegaram a 100% na folha, pela data de conclusão (começou na folha anterior e terminou nesta = conta nesta). Gráfico e cards usam o período da folha; Mês e Ciclo ficam travados.`; return; }
     $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
       (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
   }
@@ -189,6 +192,21 @@
     let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
     return `15/${f.slice(5, 7)}/${f.slice(0, 4)} a 14/${String(m).padStart(2, "0")}/${y}`;
   }
+  function janelaFolha(f) {
+    let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
+    return { ini: f, fim: addDia(y + "-" + String(m).padStart(2, "0") + "-15", -1) };
+  }
+  // sites da folha: planejados na folha (1º dia) OU que chegaram a 100% na folha (mesmo começando antes)
+  function sitesDaFolha(f) {
+    const j = janelaFolha(f), set = new Set();
+    Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
+      porSite(PREV.filter(r => r.mes === m)).forEach(u => {
+        const d = dataExec(u);
+        if ((u.data && u.data >= j.ini && u.data <= j.fim) || (u.sit === "Finalizada" && d >= j.ini && d <= j.fim)) set.add(m + "|" + kSite(u.site));
+      });
+    });
+    return set;
+  }
   // um item por site finalizado (por mês de base): { chave: "mes|SITE", dt: dia em que ficou 100% }
   function sitesFinalizados() {
     const out = [];
@@ -202,7 +220,7 @@
   function filtradas() {
     const b = semAc(F.busca);
     let naFolha = null;
-    if (F.folha) naFolha = new Set(sitesFinalizados().filter(x => folhaDe(x.dt) === F.folha).map(x => x.chave));
+    if (F.folha) naFolha = sitesDaFolha(F.folha);
     return PREV.filter(r => (naFolha ? naFolha.has(r.mes + "|" + kSite(r.site)) : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
       (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
       (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
@@ -229,7 +247,7 @@
       const rs = g[k].slice().sort((a, b) => String(a.data).localeCompare(String(b.data)));
       const comData = rs.filter(r => r.data);
       const u = Object.assign({}, rs[0], {
-        linhas: rs, data: comData.length ? comData[0].data : "",
+        linhas: rs, data: comData.length ? comData[0].data : "", ultData: comData.length ? comData[comData.length - 1].data : "",
         fim: rs.map(r => r.fim).filter(Boolean).sort().pop() || "",
         validacao: (rs.find(r => r.validacao) || {}).validacao || "",
         execucao: (rs.find(r => r.execucao) || {}).execucao || "",
@@ -268,7 +286,8 @@
   // D-1 = até ontem: Meta D-1 = planejado até ontem; Realizado D-1 = finalizadas com Data Fim até ontem.
   let GRAF_ACUM = null, GRAF_DIA = null;
   // dia em que o site ficou 100%: Data conclusão do inventário; senão a Data Fim; senão a DATA planejada
-  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.data_conclusao) ? r.data_conclusao : /^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : r.data || "").slice(0, 10);
+  // regra: o site conta como finalizado na ÚLTIMA data (começou hoje e terminou amanhã = conta amanhã)
+  const dataExec = r => (/^\d{4}-\d{2}-\d{2}/.test(r.data_conclusao) ? r.data_conclusao : /^\d{4}-\d{2}-\d{2}/.test(r.fim) ? r.fim : r.ultData || r.data || "").slice(0, 10);
   function addDia(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   // "16-NOV À 15-DEZ" -> { ini: "2026-11-16", fim: "2026-12-15" } (o ano vem das datas das linhas do ciclo)
   const SIG = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
@@ -305,18 +324,22 @@
     const rows = porSite(linhas);   // 1 por site
     const datas = rows.map(r => r.data).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
     const fmtN = n => Number(n).toLocaleString("pt-BR");
-    const planejado = rows.length;
-    const metaD1 = rows.filter(r => r.data && r.data <= ontem).length;
-    const fins = rows.filter(r => r.sit === "Finalizada");
+    // FOLHA: planejado = 1º dia dentro da folha; realizado = chegou a 100% dentro da folha (mesmo que tenha começado antes)
+    const jf = F.folha ? janelaFolha(F.folha) : null;
+    const naJan = d => !jf || (d >= jf.ini && d <= jf.fim);
+    const planRows = rows.filter(r => !jf || (r.data && naJan(r.data)));
+    const planejado = planRows.length;
+    const metaD1 = planRows.filter(r => r.data && r.data <= ontem).length;
+    const fins = rows.filter(r => r.sit === "Finalizada" && naJan(dataExec(r)));
     const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
     const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
-    const pendD1 = rows.filter(r => r.data && r.data <= ontem && r.sit !== "Finalizada").length;
+    const pendD1 = planRows.filter(r => r.data && r.data <= ontem && r.sit !== "Finalizada").length;
     const ader = metaD1 ? realD1 / metaD1 * 100 : 0, entrega = planejado ? realD1 / planejado * 100 : 0;
     const saldo = realD1 - metaD1;
     // com um ciclo escolhido, o eixo vai do 1º ao último dia do ciclo (ex.: 16/11 a 15/12)
-    const jan = F.ciclo ? janelaCiclo(F.ciclo, PREV.filter(r => r.mes === F.mes)) : null;
-    const ini = jan ? (datas[0] && datas[0] < jan.ini ? datas[0] : jan.ini) : (datas[0] || (F.mes + "-01"));
-    const fim = jan ? (datas.length && datas[datas.length - 1] > jan.fim ? datas[datas.length - 1] : jan.fim) : (datas[datas.length - 1] || ini);
+    const jan = jf || (F.ciclo ? janelaCiclo(F.ciclo, PREV.filter(r => r.mes === F.mes)) : null);
+    const ini = jf ? jf.ini : jan ? (datas[0] && datas[0] < jan.ini ? datas[0] : jan.ini) : (datas[0] || (F.mes + "-01"));
+    const fim = jf ? jf.fim : jan ? (datas.length && datas[datas.length - 1] > jan.fim ? datas[datas.length - 1] : jan.fim) : (datas[datas.length - 1] || ini);
     const dias = []; for (let d = ini; d <= fim && dias.length < 400; d = addDia(d, 1)) dias.push(d);
     // dias úteis (seg a sex) da janela: decorridos até ontem / restantes
     const uteis = dias.filter(diaUtil);
@@ -325,13 +348,13 @@
     const p2 = v => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
     $("#kpis-d1").innerHTML = `
       <div class="kpi"><div class="k-rot">📋 Sites planejados</div><div class="k-val">${fmtN(planejado)}</div>
-        <div class="k-sub">${F.ciclo ? "ciclo " + esc(F.ciclo) : "todos os ciclos"} · ${dataBr(ini).slice(0, 5)} a ${dataBr(fim).slice(0, 5)}</div></div>
+        <div class="k-sub">${jf ? "folha" : F.ciclo ? "ciclo " + esc(F.ciclo) : "todos os ciclos"} · ${dataBr(ini).slice(0, 5)} a ${dataBr(fim).slice(0, 5)}</div></div>
       <div class="kpi fin"><div class="k-rot">✅ Sites 100% / Meta D-1</div>
         <div class="k-val"><span style="color:var(--fin)">${fmtN(realD1)}</span> <span style="color:#cbd5e1">|</span> ${fmtN(metaD1)}</div>
         <div class="k-sub">Entrega D-1 <b style="color:${cor(ader)}">${p2(entrega)}</b> · Planejado D-1 <b>${p2(planejado ? metaD1 / planejado * 100 : 0)}</b></div></div>
       <div class="kpi"><div class="k-rot">📅 Dias úteis (D-1)</div>
         <div class="k-val">${decorridos} <small class="k-sub">decorridos</small> / ${restantes} <small class="k-sub">${restantes === 1 ? "restante" : "restantes"}</small></div>
-        <div class="k-sub">${uteis.length} dias úteis ${jan ? "no ciclo" : ""} (seg a sex, sem feriados) · ${p2(uteis.length ? decorridos / uteis.length * 100 : 0)} decorridos</div></div>
+        <div class="k-sub">${uteis.length} dias úteis ${jf ? "na folha" : jan ? "no ciclo" : ""} (seg a sex, sem feriados) · ${p2(uteis.length ? decorridos / uteis.length * 100 : 0)} decorridos</div></div>
       <div class="kpi" style="border-left-color:${cor(ader)}"><div class="k-rot">📈 Aderência</div>
         <div class="k-val" style="color:${cor(ader)}">${p2(ader)}</div>
         <div class="k-sub" style="color:${cor(ader)}">${ader >= 100 ? "▲ meta batida" : ader >= 95 ? "● 2º patamar (≥95%)" : "▼ abaixo de 95%"} · saldo ${(saldo > 0 ? "+" : "") + fmtN(saldo)}</div>
@@ -343,7 +366,7 @@
     const cv = $("#graf-acum");
     if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
     const planDia = {}, realDia = {};
-    rows.forEach(r => { if (r.data) planDia[r.data] = (planDia[r.data] || 0) + 1; });
+    planRows.forEach(r => { if (r.data) planDia[r.data] = (planDia[r.data] || 0) + 1; });
     let antes = 0;   // Data Fim antes do 1º dia do gráfico entra no ponto inicial
     fins.forEach(r => { const d = dataExec(r); if (!d) return; if (d < ini) antes++; else realDia[d] = (realDia[d] || 0) + 1; });
     let ap = 0, ar = antes;
@@ -695,6 +718,7 @@
   const DATAS = ["data", "inicio", "fim", "data_conclusao"];
   function paraIso(v) {
     if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "string" && /^\d{5}(\.\d+)?$/.test(v.trim())) v = +v.trim();
     if (typeof v === "number" && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
     const s = String(v).trim();
     let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
