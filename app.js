@@ -47,7 +47,7 @@
 
   // ---------------------------------------------------------------- estado
   let EU = null, PREV = [], USUARIOS = [];
-  const F = { mes: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
+  const F = { mes: "", folha: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
   let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null;
   const ORD = {};   // ordenação de cada tabela { col, dir }
 
@@ -147,6 +147,12 @@
       F.mes = meses.indexOf(atual) >= 0 ? atual : (meses[0] || "");
     }
     elM.value = F.mes;
+    // FOLHA (15 a 14): sites que chegaram a 100% dentro da folha, pela data de conclusão
+    const fols = Array.from(new Set(sitesFinalizados().map(x => folhaDe(x.dt)).filter(Boolean))).sort().reverse();
+    if (F.folha && fols.indexOf(F.folha) < 0) F.folha = "";
+    $("#f-folha").innerHTML = `<option value="">Todas (usa o Mês)</option>` + fols.map(f => `<option value="${f}">${esc(folhaRot(f))}</option>`).join("");
+    $("#f-folha").value = F.folha;
+    elM.disabled = !!F.folha; $("#f-ciclo").disabled = !!F.folha;
     const doMes = PREV.filter(r => r.mes === F.mes);
     const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
     opcoes("#f-ciclo", uniq("ciclo"), "Todos");
@@ -159,20 +165,45 @@
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
     const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
+    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: só os sites que chegaram a 100% nesse período, pela data de conclusão (começou na folha anterior e terminou nesta = conta nesta). Mês e ciclo não valem enquanto a folha estiver escolhida.`; return; }
     $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
       (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
   }
+  $("#f-folha").addEventListener("change", e => { F.folha = e.target.value; DIA_SEL = ""; montarFiltros(); desenhar(); });
   $("#f-mes").addEventListener("change", e => { F.mes = e.target.value; DIA_SEL = ""; montarFiltros(); desenhar(); });
   Object.keys(SEL).forEach(k => $(SEL[k]).addEventListener("change", e => { F[k] = e.target.value; desenhar(); }));
   $("#f-busca").addEventListener("input", e => { F.busca = e.target.value; desenhar(); });
   $("#bt-limpar").addEventListener("click", () => {
     Object.keys(SEL).forEach(k => { F[k] = ""; $(SEL[k]).value = ""; });
-    F.busca = ""; $("#f-busca").value = ""; DIA_SEL = ""; desenhar();
+    F.busca = ""; $("#f-busca").value = ""; F.folha = ""; DIA_SEL = ""; montarFiltros(); desenhar();
   });
 
+  // folha que começa no dia 15: "2026-12-15" = 15/12/2026 a 14/01/2027
+  function folhaDe(iso) {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(iso || "")) return "";
+    let y = +iso.slice(0, 4), m = +iso.slice(5, 7);
+    if (+iso.slice(8, 10) < 15) { m--; if (!m) { m = 12; y--; } }
+    return y + "-" + String(m).padStart(2, "0") + "-15";
+  }
+  function folhaRot(f) {
+    let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
+    return `15/${f.slice(5, 7)}/${f.slice(0, 4)} a 14/${String(m).padStart(2, "0")}/${y}`;
+  }
+  // um item por site finalizado (por mês de base): { chave: "mes|SITE", dt: dia em que ficou 100% }
+  function sitesFinalizados() {
+    const out = [];
+    Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
+      porSite(PREV.filter(r => r.mes === m)).forEach(u => {
+        if (u.sit === "Finalizada") out.push({ chave: m + "|" + kSite(u.site), dt: dataExec(u) });
+      });
+    });
+    return out;
+  }
   function filtradas() {
     const b = semAc(F.busca);
-    return PREV.filter(r => r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo) &&
+    let naFolha = null;
+    if (F.folha) naFolha = new Set(sitesFinalizados().filter(x => folhaDe(x.dt) === F.folha).map(x => x.chave));
+    return PREV.filter(r => (naFolha ? naFolha.has(r.mes + "|" + kSite(r.site)) : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
       (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
       (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
       (!F.val || (F.val === "(sem validação)" ? !r.validacao : r.validacao === F.val)) &&
@@ -621,7 +652,7 @@
   }
   function desenharLista() {
     const rows = filtradas();
-    $("#lista-titulo").textContent = `Lista — ${mesRot(F.mes)} (${rows.length})`;
+    $("#lista-titulo").textContent = `Lista — ${F.folha ? "Folha " + folhaRot(F.folha) : mesRot(F.mes)} (${rows.length})`;
     const el = $("#tab-lista");
     const html = tabelaLinhas(rows, COLS_LISTA, "lista");
     const tmp = document.createElement("div"); tmp.innerHTML = html;
