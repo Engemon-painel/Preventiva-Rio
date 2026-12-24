@@ -175,7 +175,7 @@
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
     const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
-    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: planejado = sites com a última data planejada na folha; realizado = sites que chegaram a 100% na folha, pela data de conclusão (começou na folha anterior e terminou nesta = conta nesta). Gráfico e cards usam o período da folha; Mês e Ciclo ficam travados.`; return; }
+    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: mostra os sites do ciclo ${cicloDaFolha(F.folha)} (coluna CICLO da base: a ida que termina depois do dia 15 já é do ciclo novo). Realizado = sites 100%, no dia da conclusão. Mês e Ciclo ficam travados.`; return; }
     $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
       (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
   }
@@ -195,6 +195,9 @@
     if (+iso.slice(8, 10) < 15) { m--; if (!m) { m = 12; y--; } }
     return y + "-" + String(m).padStart(2, "0") + "-15";
   }
+  const normCiclo = c => semAc(c).toUpperCase().replace(/\s+/g, " ").trim();
+  // ciclo da folha: folha 15/12 a 14/01 = ciclo 16-DEZ À 15-JAN
+  function cicloDaFolha(f) { const m = +f.slice(5, 7); return "16-" + SIG[m - 1] + " À 15-" + SIG[m % 12]; }
   // mês da folha = mês em que ela termina (15/12 a 14/01 = Janeiro)
   function folhaMes(f) { let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; } return y + "-" + String(m).padStart(2, "0"); }
   function folhaRot(f) {
@@ -230,8 +233,9 @@
   function filtradas() {
     const b = semAc(F.busca);
     let naFolha = null;
-    if (F.folha) naFolha = sitesDaFolha(F.folha);
-    return PREV.filter(r => (naFolha ? naFolha.has(r.mes + "|" + chaveU(r)) : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
+    // ALTERADO (24/12/2026): a FOLHA mostra os sites do CICLO dela, igual à base (folha Janeiro = ciclo 16-DEZ À 15-JAN)
+    const cf = F.folha ? normCiclo(cicloDaFolha(F.folha)) : "";
+    return PREV.filter(r => (cf ? normCiclo(r.ciclo) === cf : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
       (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
       (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
       (!F.val || (F.val === "(sem validação)" ? !r.validacao : r.validacao === F.val)) &&
@@ -358,12 +362,12 @@
     // FOLHA: planejado = 1º dia dentro da folha; realizado = chegou a 100% dentro da folha (mesmo que tenha começado antes)
     const jf = F.folha ? janelaFolha(F.folha) : null;
     const naJan = d => !jf || (d >= jf.ini && d <= jf.fim);
-    const planRows = rows.filter(r => !jf || (dPlan(r) && naJan(dPlan(r))));
+    const planRows = rows;   // com folha: todos os sites do ciclo da folha
     const planejado = planRows.length;
     const metaD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem).length;
     // mesma conclusão (site + data) em 2 idas/ciclos conta 1 vez só
     const vistos = new Set();
-    const fins = rows.filter(r => r.sit === "Finalizada" && naJan(dataExec(r))).filter(r => { const k = kSite(r.site) + "|" + dataExec(r); if (vistos.has(k)) return false; vistos.add(k); return true; });
+    const fins = rows.filter(r => r.sit === "Finalizada").filter(r => { const k = kSite(r.site) + "|" + dataExec(r); if (vistos.has(k)) return false; vistos.add(k); return true; });
     const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
     const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
     const pendD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem && r.sit !== "Finalizada").length;
