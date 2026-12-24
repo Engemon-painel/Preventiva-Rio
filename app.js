@@ -207,7 +207,7 @@
     Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
       porSite(PREV.filter(r => r.mes === m)).forEach(u => {
         const d = dataExec(u);
-        if ((u.data && u.data >= j.ini && u.data <= j.fim) || (u.sit === "Finalizada" && d >= j.ini && d <= j.fim)) set.add(m + "|" + kSite(u.site));
+        if ((u.data && u.data >= j.ini && u.data <= j.fim) || (u.sit === "Finalizada" && d >= j.ini && d <= j.fim)) set.add(m + "|" + chaveU(u));
       });
     });
     return set;
@@ -217,7 +217,7 @@
     const out = [];
     Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
       porSite(PREV.filter(r => r.mes === m)).forEach(u => {
-        if (u.sit === "Finalizada") out.push({ chave: m + "|" + kSite(u.site), dt: dataExec(u) });
+        if (u.sit === "Finalizada") out.push({ chave: m + "|" + chaveU(u), dt: dataExec(u) });
       });
     });
     return out;
@@ -226,7 +226,7 @@
     const b = semAc(F.busca);
     let naFolha = null;
     if (F.folha) naFolha = sitesDaFolha(F.folha);
-    return PREV.filter(r => (naFolha ? naFolha.has(r.mes + "|" + kSite(r.site)) : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
+    return PREV.filter(r => (naFolha ? naFolha.has(r.mes + "|" + chaveU(r)) : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
       (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
       (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
       (!F.val || (F.val === "(sem validação)" ? !r.validacao : r.validacao === F.val)) &&
@@ -245,9 +245,12 @@
   // ALTERADO: o painel conta por SITE (um site com vários dias planejados conta 1 vez).
   // Data do site = 1º dia planejado; Data Fim = maior Fim; situação = a do site (Execução 100% = Finalizada).
   const kSite = s => semAc(s).toUpperCase().replace(/[\s-]/g, "");
+  // NOVO (24/12/2026): uma "ida ao site" = site + CICLO. A base nova traz o mesmo site em 2 ciclos
+  //   (ex.: RJOGS 16/11 = 16-NOV À 15-DEZ e 14 a 16/12 = 16-DEZ À 15-JAN) — cada ciclo conta separado.
+  const chaveU = r => (kSite(r.site) || "?") + "|" + String(r.ciclo || "");
   function porSite(rows) {
     const g = {};
-    rows.forEach(r => { const k = kSite(r.site) || "?"; (g[k] = g[k] || []).push(r); });
+    rows.forEach(r => { const k = chaveU(r); (g[k] = g[k] || []).push(r); });
     return Object.keys(g).map(k => {
       const rs = g[k].slice().sort((a, b) => String(a.data).localeCompare(String(b.data)));
       const comData = rs.filter(r => r.data);
@@ -437,9 +440,9 @@
     // ALTERADO: GRÁFICO por dia (data da base): barras empilhadas de equipamentos do inventário dos sites planejados no dia
     //   verde = executados · cinza = faltam. Tooltip mostra cada site: executados/inventário.
     const sitesUn = {};
-    porSite(rows).forEach(u => { sitesUn[kSite(u.site)] = u; });
+    porSite(rows).forEach(u => { sitesUn[chaveU(u)] = u; });
     const porDia = {};
-    rows.forEach(r => { if (!r.data) return; const k = kSite(r.site); (porDia[r.data] = porDia[r.data] || {})[k] = sitesUn[k] || r; });
+    rows.forEach(r => { if (!r.data) return; const k = chaveU(r); (porDia[r.data] = porDia[r.data] || {})[k] = sitesUn[k] || r; });
     const dias = Object.keys(porDia).sort();
     const cv = $("#graf-dia");
     if (GRAF_DIA) { GRAF_DIA.destroy(); GRAF_DIA = null; }
@@ -596,11 +599,11 @@
   //   Depois de replanejado: todos os dias antigos ficam cinza e o site aparece na nova data.
   const CLS_AG = { "Finalizado": "s-fin", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasado": "s-atr", "Congelado": "s-cong" };
   const ehAdmin = () => !!EU && EU.perfil === "admin";
-  const replanDe = (mes, site) => REPLAN.find(x => String(x.mes) === mes && kSite(x.site) === kSite(site) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || ""))) || null;
+  const replanDe = (mes, site, ciclo) => REPLAN.find(x => String(x.mes) === mes && kSite(x.site) === kSite(site) && String(x.ciclo || "") === String(ciclo || "") && /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || ""))) || null;
   // situação do SITE na agenda
   function sitAgenda(u, hoje) {
     if (u.sit === "Finalizada") return "Finalizado";
-    const rp = replanDe(u.mes, u.site), ult = rp ? rp.nova_data : u.ultData;
+    const rp = replanDe(u.mes, u.site, u.ciclo), ult = rp ? rp.nova_data : u.ultData;
     if (ult && ult < hoje) return "Atrasado";
     if (u.sit === "Parcial" || u.sit === "Em andamento" || +u.equip_fin > 0) return "Em andamento";
     return "A fazer";
@@ -610,8 +613,8 @@
     $("#agenda-titulo").textContent = "Agenda — " + mesRot(F.mes);
     const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
     const sites = {};
-    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site); sites[kSite(u.site) + "|" + u.mes] = u; });
-    const uDe = r => sites[kSite(r.site) + "|" + r.mes] || { ag: "A fazer", ultData: r.data };
+    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); sites[chaveU(u) + "|" + u.mes] = u; });
+    const uDe = r => sites[chaveU(r) + "|" + r.mes] || { ag: "A fazer", ultData: r.data };
     // situação de cada item (linha planejada) no dia
     const sitItem = r => {
       const u = uDe(r);
@@ -637,7 +640,7 @@
     const ordem = { "Atrasado": 0, "Em andamento": 1, "A fazer": 2, "Finalizado": 3, "Congelado": 4 };
     const atrasados = Object.values(sites).filter(u => u.ag === "Atrasado").sort((a, b) => String(a.rp ? a.rp.nova_data : a.ultData).localeCompare(String(b.rp ? b.rp.nova_data : b.ultData)) || a.site.localeCompare(b.site));
     const replanejados = Object.values(sites).filter(u => u.rp && u.ag !== "Finalizado" && u.ag !== "Atrasado").sort((a, b) => a.rp.nova_data.localeCompare(b.rp.nova_data));
-    const btRep = u => ehAdmin() ? `<button class="bt-rep bt-rep-cal" data-rep="${esc(u.mes + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
+    const btRep = u => ehAdmin() ? `<button class="bt-rep bt-rep-cal" data-rep="${esc(u.mes + "|" + u.ciclo + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
     const boxA = $("#agenda-atr");
     if (false) {   // ALTERADO (24/12/2026): quadro de atrasados lá em cima saiu — os atrasados aparecem nos dias, com o botão Replanejar
       boxA.hidden = false;
@@ -683,10 +686,10 @@
 
   // ---------- janela Replanejar (nova data + técnico) ----------
   function abrirReplan(chave) {
-    const [mes, site] = [chave.slice(0, 7), chave.slice(8)];
-    const u = porSite(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site)))[0];
+    const p = chave.split("|"), mes = p[0], ciclo = p[1], site = p.slice(2).join("|");
+    const u = porSite(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site) && String(r.ciclo || "") === ciclo))[0];
     if (!u) return;
-    const rp = replanDe(mes, site), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
+    const rp = replanDe(mes, site, ciclo), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
     let m = $("#modal-rep");
     if (!m) { m = document.createElement("div"); m.id = "modal-rep"; m.className = "modal-rep"; document.body.appendChild(m); }
     m.innerHTML = `<form class="modal-caixa" id="form-rep">
@@ -704,7 +707,7 @@
     const enviar = async (nova) => {
       const msg = $("#rep-msg");
       try {
-        await api("replanejar", { mes, site: u.site, data_original: u.ultData, nova_data: nova, tecnico: $("#rep-tec").value.trim(), obs: $("#rep-obs").value.trim() });
+        await api("replanejar", { mes, ciclo, site: u.site, data_original: u.ultData, nova_data: nova, tecnico: $("#rep-tec").value.trim(), obs: $("#rep-obs").value.trim() });
         fecha(); desenhar();
       } catch (e) { msg.textContent = e.message; msg.className = "msg erro"; }
     };
@@ -720,7 +723,7 @@
     periodo: ["Período", r => esc(r.periodo)], empresa: ["Empresa", r => esc(r.empresa)], tipo: ["Tipo", r => esc(r.tipo)], condicao: ["Condição", r => esc(r.condicao)],
     ciclo: ["Ciclo", r => esc(r.ciclo)], sit: ["Situação", r => pillSit(r.sit)], status: ["Status", r => esc(r.status)],
     ag: ["Situação", r => `<span class="sit ${CLS_AG[r.ag] || ""}">${esc(r.ag === "Congelado" ? "Congelado" : r.ag)}</span>${r._replan ? " 🔁" : ""}`],
-    rep: ["", r => r._u && ehAdmin() && r._u.ag !== "Finalizado" && (r._u.ag === "Atrasado" || r._u.rp) ? `<button class="bt-rep" data-rep="${esc(r._u.mes + "|" + r._u.site)}">Replanejar</button>` : ""],
+    rep: ["", r => r._u && ehAdmin() && r._u.ag !== "Finalizado" && (r._u.ag === "Atrasado" || r._u.rp) ? `<button class="bt-rep" data-rep="${esc(r._u.mes + "|" + r._u.ciclo + "|" + r._u.site)}">Replanejar</button>` : ""],
     inicio: ["Início (execução)", r => dataBr(r.inicio)], fim: ["Fim", r => dataBr(r.fim)], equipamento: ["Equipamento", r => esc(r.equipamento)],
     executor: ["Executor", r => esc(r.executor)], validacao: ["Validação", r => pillVal(r.validacao)],
     execucao: ["Execução (equip.)", r => r.execucao ? `<span class="sit ${CLS_SIT[situacao({ execucao: r.execucao })] || ""}">${esc(r.execucao.replace("Divergente (equipamentos da validação diferentes do inventário)", "Divergente"))}</span>` + (r.equip_cad ? ` <small>${esc(r.equip_fin || 0)}/${esc(r.equip_cad)}</small>` : "") : ""],
