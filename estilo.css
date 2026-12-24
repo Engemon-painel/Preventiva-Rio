@@ -194,3 +194,30 @@ fieldset.campo legend{margin-bottom:4px}
 .modal-caixa .campo input{width:100%;box-sizing:border-box}
 .bt-rep-sal{background:#dc2626!important;color:#fff!important;border-color:#dc2626!important}
 .bt-rep-cal{display:block;width:100%;margin:2px 0 3px;padding:2px 4px;font-size:11px}
+
+/* NOVO (24/12/2026): validação dos replanejamentos */
+.bt-validar{margin:4px 0 10px;background:#fff;border:1px solid #7c3aed;color:#6d28d9;font-weight:600}
+.bt-validar.tem-pend{background:#7c3aed;color:#fff}
+.modal-larga{max-width:760px;max-height:calc(100vh - 100px);overflow:auto}
+.val-filtros{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
+.val-filtros .ativo{background:#7c3aed;color:#fff;border-color:#7c3aed}
+.val-lista{display:grid;gap:10px}
+.val-card{border:1px solid #e5e7eb;border-left:5px solid #f59e0b;border-radius:10px;padding:10px 12px;font-size:13px;display:grid;gap:3px}
+.val-card.val-Validado{border-left-color:#16a34a}
+.val-card.val-Recusado{border-left-color:#dc2626}
+.val-top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.val-top .val-st{margin-left:auto;font-weight:600}
+.val-acoes{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}
+.val-acoes .val-obs{flex:1 1 220px;min-width:0}
+.bt-ok{background:#16a34a!important;color:#fff!important;border-color:#16a34a!important}
+.bt-nao{background:#dc2626!important;color:#fff!important;border-color:#dc2626!important}
+.val-rep{border-radius:8px;padding:8px 10px;margin:8px 0;font-size:13px;background:#fef3c7}
+.val-rep.val-Validado{background:#dcfce7}
+.val-rep.val-Recusado{background:#fee2e2}
+.val-card .nota,.val-card p{margin:0}
+
+/* ALTERADO (24/12/2026): replanejado em azul */
+.s-rep{background:#2563eb;color:#fff;font-weight:600}
+.s-rep-ant{background:#dbeafe;color:#1d4ed8;border:1px dashed #2563eb}
+.legenda .s-rep{display:inline-block}
+.cal-it .rep-por{display:block;font-size:10px;font-weight:500;opacity:.9;overflow:hidden;text-overflow:ellipsis}
