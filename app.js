@@ -173,7 +173,7 @@
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
     const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
-    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: planejado = sites com 1º dia na folha; realizado = sites que chegaram a 100% na folha, pela data de conclusão (começou na folha anterior e terminou nesta = conta nesta). Gráfico e cards usam o período da folha; Mês e Ciclo ficam travados.`; return; }
+    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: planejado = sites com a última data planejada na folha; realizado = sites que chegaram a 100% na folha, pela data de conclusão (começou na folha anterior e terminou nesta = conta nesta). Gráfico e cards usam o período da folha; Mês e Ciclo ficam travados.`; return; }
     $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
       (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
   }
@@ -207,7 +207,8 @@
     Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
       porSite(PREV.filter(r => r.mes === m)).forEach(u => {
         const d = dataExec(u);
-        if ((u.data && u.data >= j.ini && u.data <= j.fim) || (u.sit === "Finalizada" && d >= j.ini && d <= j.fim)) set.add(m + "|" + chaveU(u));
+        const up = u.ultData || u.data;
+        if ((up && up >= j.ini && up <= j.fim) || (u.sit === "Finalizada" && d >= j.ini && d <= j.fim)) set.add(m + "|" + chaveU(u));
       });
     });
     return set;
@@ -330,18 +331,20 @@
   function desenharAcumulado(linhas) {
     const ontem = addDia(hojeIso(), -1);
     const rows = porSite(linhas);   // 1 por site
-    const datas = rows.map(r => r.data).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    // ALTERADO (24/12/2026): o planejado conta na ÚLTIMA data planejada do site (começou dia 14 e vai até 16 = conta dia 16)
+    const dPlan = r => r.ultData || r.data;
+    const datas = rows.map(dPlan).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
     const fmtN = n => Number(n).toLocaleString("pt-BR");
     // FOLHA: planejado = 1º dia dentro da folha; realizado = chegou a 100% dentro da folha (mesmo que tenha começado antes)
     const jf = F.folha ? janelaFolha(F.folha) : null;
     const naJan = d => !jf || (d >= jf.ini && d <= jf.fim);
-    const planRows = rows.filter(r => !jf || (r.data && naJan(r.data)));
+    const planRows = rows.filter(r => !jf || (dPlan(r) && naJan(dPlan(r))));
     const planejado = planRows.length;
-    const metaD1 = planRows.filter(r => r.data && r.data <= ontem).length;
+    const metaD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem).length;
     const fins = rows.filter(r => r.sit === "Finalizada" && naJan(dataExec(r)));
     const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
     const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
-    const pendD1 = planRows.filter(r => r.data && r.data <= ontem && r.sit !== "Finalizada").length;
+    const pendD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem && r.sit !== "Finalizada").length;
     const ader = metaD1 ? realD1 / metaD1 * 100 : 0, entrega = planejado ? realD1 / planejado * 100 : 0;
     const saldo = realD1 - metaD1;
     // com um ciclo escolhido, o eixo vai do 1º ao último dia do ciclo (ex.: 16/11 a 15/12)
@@ -369,12 +372,12 @@
         <div class="k-sub">Meta 100% · 2º patamar 95%</div></div>
       <div class="kpi atr"><div class="k-rot">⚠️ Pendentes (D-1)</div>
         <div class="k-val" style="color:var(--atr)">${fmtN(pendD1)}</div>
-        <div class="k-sub">sites com 1º dia planejado até ontem e não 100% executados${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div></div>`;
+        <div class="k-sub">sites com a última data planejada até ontem e não 100% executados${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div></div>`;
 
     const cv = $("#graf-acum");
     if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
     const planDia = {}, realDia = {};
-    planRows.forEach(r => { if (r.data) planDia[r.data] = (planDia[r.data] || 0) + 1; });
+    planRows.forEach(r => { const d = dPlan(r); if (d) planDia[d] = (planDia[d] || 0) + 1; });
     let antes = 0;   // Data Fim antes do 1º dia do gráfico entra no ponto inicial
     fins.forEach(r => { const d = dataExec(r); if (!d) return; if (d < ini) antes++; else realDia[d] = (realDia[d] || 0) + 1; });
     let ap = 0, ar = antes;
@@ -441,8 +444,10 @@
     //   verde = executados · cinza = faltam. Tooltip mostra cada site: executados/inventário.
     const sitesUn = {};
     porSite(rows).forEach(u => { sitesUn[chaveU(u)] = u; });
+    // ALTERADO (24/12/2026): cada site entra UMA vez, na data da ÚLTIMA execução
+    //   (100% = Data conclusão; senão = última data planejada)
     const porDia = {};
-    rows.forEach(r => { if (!r.data) return; const k = chaveU(r); (porDia[r.data] = porDia[r.data] || {})[k] = sitesUn[k] || r; });
+    Object.keys(sitesUn).forEach(k => { const u = sitesUn[k], d = dataExec(u); if (!d) return; (porDia[d] = porDia[d] || {})[k] = u; });
     const dias = Object.keys(porDia).sort();
     const cv = $("#graf-dia");
     if (GRAF_DIA) { GRAF_DIA.destroy(); GRAF_DIA = null; }
@@ -625,10 +630,15 @@
       return u.ag;
     };
     const porDia = {};
-    rows.forEach(r => { (porDia[r.data] = porDia[r.data] || []).push(r); });
+    rows.forEach(r => { if (uDe(r).ag !== "Finalizado") (porDia[r.data] = porDia[r.data] || []).push(r); });
     // itens replanejados: o site aparece na nova data, com o técnico novo
     Object.values(sites).forEach(u => {
-      if (!u.rp || u.ag === "Finalizado") return;
+      if (u.ag === "Finalizado") {   // finalizado: aparece só UMA vez, na data da última execução
+        const d = dataExec(u); if (!d) return;
+        const r = Object.assign({}, u.linhas[u.linhas.length - 1], { data: d, _fin: true });
+        (porDia[d] = porDia[d] || []).push(r); return;
+      }
+      if (!u.rp) return;
       const nd = u.rp.nova_data, r = Object.assign({}, u.linhas[u.linhas.length - 1], { data: nd, tecnico: u.rp.tecnico || u.tecnico, _replan: u.rp });
       (porDia[nd] = porDia[nd] || []).push(r);
     });
@@ -653,7 +663,7 @@
       const rs = (porDia[d] || []).slice().sort((a, b) => ordem[sitItem(a)] - ordem[sitItem(b)] || a.site.localeCompare(b.site));
       const fin = rs.filter(r => sitItem(r) === "Finalizado").length, wd = SEMANA[new Date(d + "T12:00:00").getDay()];
       const itens = rs.slice(0, 4).map(r => { const st = sitItem(r), u = uDe(r);
-        return `<div class="cal-it ${CLS_AG[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + st + (r._replan ? " — replanejado" : ""))}">${r._replan ? "🔁 " : ""}${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>` +
+        return `<div class="cal-it ${CLS_AG[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + st + (r._replan ? " — replanejado" : ""))}">${r._replan ? "🔁 " : ""}${esc(r.site)}</div>` +
           (st === "Atrasado" && !r._replan && u.mes ? btRep(u) : ""); }).join("");
       h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
