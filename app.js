@@ -151,7 +151,11 @@
     elM.value = F.mes;
     // FOLHA (15 a 14): sites que chegaram a 100% dentro da folha, pela data de conclusão
     const fols = Array.from(new Set(sitesFinalizados().map(x => folhaDe(x.dt)).concat(PREV.map(r => folhaDe(r.data))).filter(Boolean))).sort().reverse();
-    if (!FOLHA_AUTO) { FOLHA_AUTO = true; const fa = folhaDe(addDia(hojeIso(), -1)); if (fols.indexOf(fa) >= 0) F.folha = fa; }   // abre na folha atual
+    // abre na folha atual (a de ontem); se ela ainda não tem nada, na folha mais recente que não é futura
+    if (!FOLHA_AUTO && fols.length) {
+      FOLHA_AUTO = true; const fa = folhaDe(addDia(hojeIso(), -1));
+      F.folha = fols.indexOf(fa) >= 0 ? fa : (fols.filter(f => f <= fa)[0] || fols[fols.length - 1]);
+    }
     if (F.folha && fols.indexOf(F.folha) < 0) F.folha = "";
     $("#f-folha").innerHTML = `<option value="">Todas (usa o Mês)</option>` + fols.map(f => `<option value="${f}">${esc(folhaRot(f))}</option>`).join("");
     $("#f-folha").value = F.folha;
@@ -710,7 +714,7 @@
     ["condicao", h => h === "condicao"], ["ciclo", h => h === "ciclo"], ["inicio", h => h === "inicio"], ["fim", h => h === "fim"],
     ["equipamento", h => h === "equipamento"], ["status", h => h === "status"], ["executor", h => h === "executor"],
     ["validacao", h => h === "validacao"], ["justificativas", h => h === "justificativas" || h === "justificativa"],
-    ["execucao", h => h === "execucao"], ["equip_cad", h => h === "equip. cadastrados"], ["equip_fin", h => h === "equip. finalizados"],
+    ["execucao", h => h === "execucao"], ["equip_cad", h => h === "equip. cadastrados" || h === "equip. inventario"], ["equip_fin", h => h === "equip. finalizados"],
     ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"],
     ["data_conclusao", h => h === "data conclusao"],
     ["executores", h => h === "executores"], ["executores_pend", h => h === "executores pendentes"]
@@ -804,8 +808,8 @@
     msg.textContent = ""; msg.className = "msg";
     try {
       const r = await api("subir_base", { mes, regs: LIDO.regs });
-      F.mes = mes;
-      montarFiltros();
+      F.mes = mes; F.folha = ""; FOLHA_AUTO = false;   // base nova: volta para a folha atual
+      montarFiltros(); desenhar();
       msg.textContent = `✅ ${r.r.linhas} preventivas de ${mesRot(mes)} gravadas.`; msg.className = "msg ok";
       $("#arq-base").value = ""; $("#base-opcoes").hidden = true; LIDO = null;
     } catch (e) { msg.textContent = (LIDO && LIDO.nome ? LIDO.nome + ": " : "") + "erro ao subir: " + e.message; msg.className = "msg erro"; }
