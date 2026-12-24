@@ -627,18 +627,19 @@
     // situação de cada item (linha planejada) no dia
     const sitItem = r => {
       const u = uDe(r);
-      if (u.ag === "Finalizado") return "Finalizado";
+      if (u.ag === "Finalizado") return r._fin ? "Finalizado" : "Congelado";
       if (r._replan) return u.ag;                       // o item na NOVA data
       if (u.rp) return "Congelado";                       // replanejado: dias antigos ficam cinza
       if (u.ag === "Atrasado") return r.data === u.ultData ? "Atrasado" : "Congelado";
       return u.ag;
     };
     const porDia = {};
-    rows.forEach(r => { if (uDe(r).ag !== "Finalizado") (porDia[r.data] = porDia[r.data] || []).push(r); });
+    // finalizado: os dias planejados ficam cinza (menos o dia em que concluiu, que já entra verde abaixo)
+    rows.forEach(r => { const u = uDe(r); if (u.ag !== "Finalizado" || r.data !== dataExec(u)) (porDia[r.data] = porDia[r.data] || []).push(r); });
     // itens replanejados: o site aparece na nova data, com o técnico novo
     Object.values(sites).forEach(u => {
-      if (u.ag === "Finalizado") {   // finalizado: aparece só UMA vez, na data da última execução
-        const d = dataExec(u); if (!d) return;
+      if (u.ag === "Finalizado") {   // finalizado: verde no dia em que CONCLUIU; os dias planejados antes ficam cinza
+        const d = dataExec(u) || u.ultData; if (!d) return;
         const r = Object.assign({}, u.linhas[u.linhas.length - 1], { data: d, _fin: true });
         (porDia[d] = porDia[d] || []).push(r); return;
       }
