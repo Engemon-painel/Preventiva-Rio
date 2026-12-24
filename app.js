@@ -1004,11 +1004,10 @@
         return { aba: ap, mapa };
       }
     }
-    // 2) aba Valores (consulta Valores): Site / Valor contrato (Planta)
-    const av = achar("valores");
-    if (av) {
+    // 2) aba da consulta Valores (qualquer nome, ex.: "Consulta" ou "Valores"): Site / Valor contrato (Planta)
+    for (const av of nomes) {
       const aoa = XLSX.utils.sheet_to_json(LIDO.wb.Sheets[av], { header: 1, raw: true, defval: "" });
-      const ic = aoa.findIndex(l => { const hs = l.map(semAc); return hs.indexOf("site") >= 0 && hs.indexOf("valor contrato (planta)") >= 0; });
+      const ic = aoa.slice(0, 15).findIndex(l => { const hs = l.map(semAc); return hs.indexOf("site") >= 0 && hs.indexOf("valor contrato (planta)") >= 0; });
       if (ic >= 0) {
         const cab = aoa[ic].map(semAc), jS = cab.indexOf("site"), jV = cab.indexOf("valor contrato (planta)"), mapa = {};
         aoa.slice(ic + 1).forEach(l => { const k = kSiteV(l[jS]); if (k && l[jV] !== "") mapa[k] = +l[jV] || 0; });
@@ -1036,7 +1035,9 @@
       const abas = wb.SheetNames;
       const mesAtual = MESES[new Date().getMonth()], mesSeg = MESES[(new Date().getMonth() + 1) % 12];
       // prefere a aba "Dezembro"; senão a do mês que vem / do mês atual; senão a primeira com DATA e SITE
-      let pref = abas.find(a => semAc(a) === "dezembro") || abas.find(a => semAc(a).indexOf(mesSeg) === 0) || abas.find(a => semAc(a).indexOf(mesAtual) === 0) || abas[0];
+      // ALTERADO (24/12/2026): primeiro a aba "Planejamento"; senão uma aba com as colunas DATA e SITE
+      const temDataSite = a => { try { return XLSX.utils.sheet_to_json(wb.Sheets[a], { header: 1, raw: true, defval: "" }).slice(0, 15).some(l => { const hs = l.map(semAc); return hs.indexOf("site") >= 0 && hs.indexOf("data") >= 0; }); } catch (e) { return false; } };
+      let pref = abas.find(a => semAc(a) === "planejamento") || abas.find(a => semAc(a) === "dezembro") || abas.find(temDataSite) || abas.find(a => semAc(a).indexOf(mesSeg) === 0) || abas.find(a => semAc(a).indexOf(mesAtual) === 0) || abas[0];
       $("#base-aba").innerHTML = abas.map(a => `<option${a === pref ? " selected" : ""}>${esc(a)}</option>`).join("");
       previa(true);
     } catch (err) { msg.textContent = "Não consegui ler a planilha: " + err.message; msg.className = "msg erro"; }
