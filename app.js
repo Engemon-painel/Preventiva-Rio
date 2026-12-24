@@ -161,6 +161,8 @@
     $("#f-folha").innerHTML = `<option value="">Todas (usa o Mês)</option>` + fols.map(f => `<option value="${f}">${esc(folhaRot(f))}</option>`).join("");
     $("#f-folha").value = F.folha;
     elM.disabled = !!F.folha; $("#f-ciclo").disabled = !!F.folha;
+    // com folha escolhida, o Mês mostra o mês da folha (a que termina no dia 14): 15/12 a 14/01 = Janeiro
+    if (F.folha) { elM.innerHTML = `<option value="">${esc(mesRot(folhaMes(F.folha)))}</option>`; elM.value = ""; }
     const doMes = PREV.filter(r => r.mes === F.mes);
     const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
     opcoes("#f-ciclo", uniq("ciclo"), "Todos");
@@ -193,9 +195,11 @@
     if (+iso.slice(8, 10) < 15) { m--; if (!m) { m = 12; y--; } }
     return y + "-" + String(m).padStart(2, "0") + "-15";
   }
+  // mês da folha = mês em que ela termina (15/12 a 14/01 = Janeiro)
+  function folhaMes(f) { let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; } return y + "-" + String(m).padStart(2, "0"); }
   function folhaRot(f) {
-    let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
-    return `15/${f.slice(5, 7)}/${f.slice(0, 4)} a 14/${String(m).padStart(2, "0")}/${y}`;
+    const fm = folhaMes(f);
+    return `${mesRot(fm)} · 15/${f.slice(5, 7)}/${f.slice(0, 4)} a 14/${fm.slice(5, 7)}/${fm.slice(0, 4)}`;
   }
   function janelaFolha(f) {
     let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
