@@ -46,7 +46,7 @@
   }
 
   // ---------------------------------------------------------------- estado
-  let EU = null, PREV = [], USUARIOS = [];
+  let EU = null, PREV = [], USUARIOS = [], REPLAN = [];
   const F = { mes: "", folha: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
   let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null, FOLHA_AUTO = false;
   const ORD = {};   // ordenação de cada tabela { col, dir }
@@ -86,6 +86,7 @@
       });
     }
     if (d.usuarios) USUARIOS = d.usuarios;
+    if (d.replan) REPLAN = d.replan;
   }
 
   // ---------------------------------------------------------------- login
@@ -588,40 +589,69 @@
   }
 
   // ---------------------------------------------------------------- agenda
+  // ---------------------------------------------------------------- agenda
+  // NOVO (24/12/2026): na agenda só 4 situações — Atrasado, A fazer, Em andamento, Finalizado.
+  //   Site com 2+ dias que passou da ÚLTIMA data e não está 100%: os dias anteriores ficam CONGELADOS (cinza)
+  //   e a última data fica ATRASADO (vermelho) com o botão Replanejar (nova data + técnico).
+  //   Depois de replanejado: todos os dias antigos ficam cinza e o site aparece na nova data.
+  const CLS_AG = { "Finalizado": "s-fin", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasado": "s-atr", "Congelado": "s-cong" };
+  const ehAdmin = () => !!EU && EU.perfil === "admin";
+  const replanDe = (mes, site) => REPLAN.find(x => String(x.mes) === mes && kSite(x.site) === kSite(site) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || ""))) || null;
+  // situação do SITE na agenda
+  function sitAgenda(u, hoje) {
+    if (u.sit === "Finalizada") return "Finalizado";
+    const rp = replanDe(u.mes, u.site), ult = rp ? rp.nova_data : u.ultData;
+    if (ult && ult < hoje) return "Atrasado";
+    if (u.sit === "Parcial" || u.sit === "Em andamento" || +u.equip_fin > 0) return "Em andamento";
+    return "A fazer";
+  }
   function desenharAgenda() {
     const rows = filtradas();
     $("#agenda-titulo").textContent = "Agenda — " + mesRot(F.mes);
+    const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
+    const sites = {};
+    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site); sites[kSite(u.site) + "|" + u.mes] = u; });
+    const uDe = r => sites[kSite(r.site) + "|" + r.mes] || { ag: "A fazer", ultData: r.data };
+    // situação de cada item (linha planejada) no dia
+    const sitItem = r => {
+      const u = uDe(r);
+      if (u.ag === "Finalizado") return "Finalizado";
+      if (r._replan) return u.ag;                       // o item na NOVA data
+      if (u.rp) return "Congelado";                       // replanejado: dias antigos ficam cinza
+      if (u.ag === "Atrasado") return r.data === u.ultData ? "Atrasado" : "Congelado";
+      return u.ag;
+    };
     const porDia = {};
     rows.forEach(r => { (porDia[r.data] = porDia[r.data] || []).push(r); });
+    // itens replanejados: o site aparece na nova data, com o técnico novo
+    Object.values(sites).forEach(u => {
+      if (!u.rp || u.ag === "Finalizado") return;
+      const nd = u.rp.nova_data, r = Object.assign({}, u.linhas[u.linhas.length - 1], { data: nd, tecnico: u.rp.tecnico || u.tecnico, _replan: u.rp });
+      (porDia[nd] = porDia[nd] || []).push(r);
+    });
     const dias = diasDoMes(F.mes);
     if (!dias.length) { $("#calendario").innerHTML = `<p class="nota">Nenhuma base.</p>`; $("#dia-detalhe").hidden = true; return; }
     const ini = new Date(dias[0] + "T12:00:00").getDay();
     let h = SEMANA.map(s => `<div class="cal-cab">${s}</div>`).join("");
     for (let i = 0; i < ini; i++) h += `<div class="cal-dia fora"></div>`;
-    const ordem = { "Atrasada": 0, "Em andamento": 1, "Parcial": 1, "A fazer": 2, "Finalizada": 3 };
-    // ALTERADO (03/12/2026): ATRASADOS = sites do ciclo que não estão 100% e cuja ÚLTIMA data planejada já passou
-    //   (inclui os de novembro que estão fora do calendário). No calendário esses sites ficam em vermelho.
-    const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
-    const atrasados = porSite(rows).map(u => {
-      const ds = u.linhas.map(r => r.data).filter(Boolean).sort();
-      return Object.assign(u, { ultima: ds[ds.length - 1] || "" });
-    }).filter(u => u.sit !== "Finalizada" && u.ultima && u.ultima < hoje)
-      .sort((a, b) => a.ultima.localeCompare(b.ultima) || a.site.localeCompare(b.site));
-    const kAtr = new Set(atrasados.map(u => kSite(u.site)));
-    const sitDia = (r, d) => kAtr.has(kSite(r.site)) && d < hoje ? "Atrasada" : r.sit;
+    const ordem = { "Atrasado": 0, "Em andamento": 1, "A fazer": 2, "Finalizado": 3, "Congelado": 4 };
+    const atrasados = Object.values(sites).filter(u => u.ag === "Atrasado").sort((a, b) => String(a.rp ? a.rp.nova_data : a.ultData).localeCompare(String(b.rp ? b.rp.nova_data : b.ultData)) || a.site.localeCompare(b.site));
+    const replanejados = Object.values(sites).filter(u => u.rp && u.ag !== "Finalizado" && u.ag !== "Atrasado").sort((a, b) => a.rp.nova_data.localeCompare(b.rp.nova_data));
+    const btRep = u => ehAdmin() ? `<button class="bt-rep" data-rep="${esc(u.mes + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
     const boxA = $("#agenda-atr");
-    if (atrasados.length) {
+    if (atrasados.length || replanejados.length) {
       boxA.hidden = false;
-      boxA.innerHTML = `<div class="atr-tit">⚠️ Atrasados — ${atrasados.length} site(s) com a última data já vencida e não 100%</div><div class="atr-lista">` +
-        atrasados.map(u => `<button class="atr-it" data-dia="${u.ultima}" title="${esc(u.site + " — " + u.tecnico + (u.equip_faltando ? "\nFalta: " + u.equip_faltando : ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.tecnico))} <small>· ${dd(u.ultima)}${u.equip_cad ? " · " + (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : ""}</small></button>`).join("") + `</div>`;
+      boxA.innerHTML = (atrasados.length ? `<div class="atr-tit">⚠️ Atrasados — ${atrasados.length} site(s) com a última data já vencida e não 100%</div><div class="atr-lista">` +
+        atrasados.map(u => { const ul = u.rp ? u.rp.nova_data : u.ultData; return `<span class="atr-grupo"><button class="atr-it" data-dia="${ul}" title="${esc(u.site + " — " + u.tecnico + (u.equip_faltando ? "\nFalta: " + u.equip_faltando : ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp && u.rp.tecnico || u.tecnico))} <small>· ${u.rp ? "replanejado p/ " : ""}${dd(ul)}${u.equip_cad ? " · " + (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : ""}</small></button>${btRep(u)}</span>`; }).join("") + `</div>` : "") +
+        (replanejados.length ? `<div class="atr-tit rep-tit">🔁 Replanejados — ${replanejados.length} site(s)</div><div class="atr-lista">` +
+        replanejados.map(u => `<span class="atr-grupo"><button class="atr-it rep-it" data-dia="${u.rp.nova_data}" title="${esc("Antes: " + dataBr(u.rp.data_original) + (u.rp.obs ? "\n" + u.rp.obs : "") + "\nPor " + (u.rp.por || ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp.tecnico || u.tecnico))} <small>· ${dd(u.rp.nova_data)}</small></button>${btRep(u)}</span>`).join("") + `</div>` : "");
     } else { boxA.hidden = true; boxA.innerHTML = ""; }
     dias.forEach(d => {
-      const rs = (porDia[d] || []).slice().sort((a, b) => ordem[sitDia(a, d)] - ordem[sitDia(b, d)] || a.site.localeCompare(b.site));
-      const c = contar(rs), wd = SEMANA[new Date(d + "T12:00:00").getDay()];
-      const itens = rs.slice(0, 4).map(r => { const st = sitDia(r, d); return `<div class="cal-it ${CLS_SIT[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + st)}">${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`; }).join("");
-      h += `<div class="cal-dia${d === hojeIso() ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${c.fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
+      const rs = (porDia[d] || []).slice().sort((a, b) => ordem[sitItem(a)] - ordem[sitItem(b)] || a.site.localeCompare(b.site));
+      const fin = rs.filter(r => sitItem(r) === "Finalizado").length, wd = SEMANA[new Date(d + "T12:00:00").getDay()];
+      const itens = rs.slice(0, 4).map(r => { const st = sitItem(r); return `<div class="cal-it ${CLS_AG[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + (st === "Congelado" ? "Congelado (replanejar)" : st) + (r._replan ? " — replanejado" : ""))}">${r._replan ? "🔁 " : ""}${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`; }).join("");
+      h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
-    // preventivas com data fora do mês (ex.: pendentes do planejamento anterior, mesmo ciclo) ou sem data
     const fora = rows.filter(r => dias.indexOf(r.data) < 0);
     $("#calendario").innerHTML = h;
     $$("#calendario .cal-dia[data-dia]").forEach(el => el.addEventListener("click", () => { DIA_SEL = DIA_SEL === el.dataset.dia ? "" : el.dataset.dia; desenharAgenda(); }));
@@ -631,10 +661,10 @@
     }));
     const det = $("#dia-detalhe");
     if (DIA_SEL && dias.indexOf(DIA_SEL) >= 0) {
-      const rs = porDia[DIA_SEL] || [];
+      const rs = (porDia[DIA_SEL] || []).map(r => Object.assign({}, r, { ag: sitItem(r), _u: uDe(r) }));
       det.hidden = false;
       det.innerHTML = `<div class="linha-titulo"><h2>${SEMANA[new Date(DIA_SEL + "T12:00:00").getDay()]}, ${dataBr(DIA_SEL)} — ${rs.length} preventiva(s)</h2><button class="bt bt-mini" id="bt-fecha-dia">Fechar</button></div>` +
-        (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "sit", "execucao", "equip_faltando", "executores", "validacao", "justificativas"]) : `<p class="nota">Nada planejado neste dia.</p>`);
+        (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "ag", "execucao", "equip_faltando", "executores", "validacao", "rep"]) : `<p class="nota">Nada planejado neste dia.</p>`);
       $("#bt-fecha-dia").addEventListener("click", () => { DIA_SEL = ""; desenharAgenda(); });
       det.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } else det.hidden = true;
@@ -644,8 +674,40 @@
       cf.hidden = false;
       cf.innerHTML = `<h2>Fora do calendário de ${esc(mesRot(F.mes))} — ${fora.length} preventiva(s) <small class="nota">(${cc.fin} finalizada(s) · ${fora.length - cc.fin} pendente(s))</small></h2>` +
         `<p class="nota">Linhas da base com data de outro mês (ex.: pendentes do planejamento anterior que são do mesmo ciclo) ou sem data.</p>` +
-        tabelaLinhas(fora, ["data", "site", "uf", "tecnico", "pop", "sit", "execucao", "equip_faltando", "executores", "validacao", "justificativas"]);
+        tabelaLinhas(fora.map(r => Object.assign({}, r, { ag: sitItem(r), _u: uDe(r) })), ["data", "site", "uf", "tecnico", "pop", "ag", "execucao", "equip_faltando", "executores", "validacao", "rep"]);
     } else cf.hidden = true;
+    $$(".bt-rep").forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); abrirReplan(b.dataset.rep); }));
+  }
+
+  // ---------- janela Replanejar (nova data + técnico) ----------
+  function abrirReplan(chave) {
+    const [mes, site] = [chave.slice(0, 7), chave.slice(8)];
+    const u = porSite(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site)))[0];
+    if (!u) return;
+    const rp = replanDe(mes, site), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
+    let m = $("#modal-rep");
+    if (!m) { m = document.createElement("div"); m.id = "modal-rep"; m.className = "modal-rep"; document.body.appendChild(m); }
+    m.innerHTML = `<form class="modal-caixa" id="form-rep">
+      <h2>Replanejar <b>${esc(u.site)}</b></h2>
+      <p class="nota">Planejado: ${u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", ")} · ${esc(u.tecnico)}${u.equip_cad ? ` · ${u.equip_fin || 0}/${u.equip_cad} equip.` : ""}${u.equip_faltando ? `<br>Falta: ${esc(u.equip_faltando)}` : ""}</p>
+      <label class="campo">Nova data<input type="date" id="rep-data" required value="${rp ? rp.nova_data : ""}" min="${hojeIso()}"></label>
+      <label class="campo">Técnico que vai<input id="rep-tec" list="rep-tecs" required value="${esc(rp ? rp.tecnico : u.tecnico)}"><datalist id="rep-tecs">${tecs.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
+      <label class="campo">Observação<input id="rep-obs" value="${esc(rp ? rp.obs : "")}" placeholder="ex.: falta condensadora, acesso liberado dia 26"></label>
+      <div class="botoes"><button class="bt bt-rep-sal" type="submit">💾 Salvar</button>${rp ? `<button class="bt" type="button" id="rep-desfaz">Desfazer replanejamento</button>` : ""}<button class="bt" type="button" id="rep-cancela">Cancelar</button></div>
+      <div class="msg" id="rep-msg"></div></form>`;
+    m.hidden = false;
+    const fecha = () => { m.hidden = true; };
+    $("#rep-cancela").onclick = fecha;
+    m.onclick = ev => { if (ev.target === m) fecha(); };
+    const enviar = async (nova) => {
+      const msg = $("#rep-msg");
+      try {
+        await api("replanejar", { mes, site: u.site, data_original: u.ultData, nova_data: nova, tecnico: $("#rep-tec").value.trim(), obs: $("#rep-obs").value.trim() });
+        fecha(); desenhar();
+      } catch (e) { msg.textContent = e.message; msg.className = "msg erro"; }
+    };
+    if (rp) $("#rep-desfaz").onclick = () => enviar("");
+    $("#form-rep").onsubmit = ev => { ev.preventDefault(); const d = $("#rep-data").value; if (!d) return; enviar(d); };
   }
   const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "—";
 
@@ -655,6 +717,8 @@
     atividade: ["Atividade", r => esc(r.atividade)], tecnico: ["Técnico", r => esc(r.tecnico)], acao: ["Ação", r => esc(r.acao)],
     periodo: ["Período", r => esc(r.periodo)], empresa: ["Empresa", r => esc(r.empresa)], tipo: ["Tipo", r => esc(r.tipo)], condicao: ["Condição", r => esc(r.condicao)],
     ciclo: ["Ciclo", r => esc(r.ciclo)], sit: ["Situação", r => pillSit(r.sit)], status: ["Status", r => esc(r.status)],
+    ag: ["Situação", r => `<span class="sit ${CLS_AG[r.ag] || ""}">${esc(r.ag === "Congelado" ? "Congelado" : r.ag)}</span>${r._replan ? " 🔁" : ""}`],
+    rep: ["", r => r._u && ehAdmin() && r._u.ag !== "Finalizado" && (r._u.ag === "Atrasado" || r._u.rp) ? `<button class="bt-rep" data-rep="${esc(r._u.mes + "|" + r._u.site)}">Replanejar</button>` : ""],
     inicio: ["Início (execução)", r => dataBr(r.inicio)], fim: ["Fim", r => dataBr(r.fim)], equipamento: ["Equipamento", r => esc(r.equipamento)],
     executor: ["Executor", r => esc(r.executor)], validacao: ["Validação", r => pillVal(r.validacao)],
     execucao: ["Execução (equip.)", r => r.execucao ? `<span class="sit ${CLS_SIT[situacao({ execucao: r.execucao })] || ""}">${esc(r.execucao.replace("Divergente (equipamentos da validação diferentes do inventário)", "Divergente"))}</span>` + (r.equip_cad ? ` <small>${esc(r.equip_fin || 0)}/${esc(r.equip_cad)}</small>` : "") : ""],
