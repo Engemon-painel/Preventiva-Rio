@@ -637,19 +637,21 @@
     const ordem = { "Atrasado": 0, "Em andamento": 1, "A fazer": 2, "Finalizado": 3, "Congelado": 4 };
     const atrasados = Object.values(sites).filter(u => u.ag === "Atrasado").sort((a, b) => String(a.rp ? a.rp.nova_data : a.ultData).localeCompare(String(b.rp ? b.rp.nova_data : b.ultData)) || a.site.localeCompare(b.site));
     const replanejados = Object.values(sites).filter(u => u.rp && u.ag !== "Finalizado" && u.ag !== "Atrasado").sort((a, b) => a.rp.nova_data.localeCompare(b.rp.nova_data));
-    const btRep = u => ehAdmin() ? `<button class="bt-rep" data-rep="${esc(u.mes + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
+    const btRep = u => ehAdmin() ? `<button class="bt-rep bt-rep-cal" data-rep="${esc(u.mes + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
     const boxA = $("#agenda-atr");
     if (atrasados.length || replanejados.length) {
       boxA.hidden = false;
       boxA.innerHTML = (atrasados.length ? `<div class="atr-tit">⚠️ Atrasados — ${atrasados.length} site(s) com a última data já vencida e não 100%</div><div class="atr-lista">` +
-        atrasados.map(u => { const ul = u.rp ? u.rp.nova_data : u.ultData; return `<span class="atr-grupo"><button class="atr-it" data-dia="${ul}" title="${esc(u.site + " — " + u.tecnico + (u.equip_faltando ? "\nFalta: " + u.equip_faltando : ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp && u.rp.tecnico || u.tecnico))} <small>· ${u.rp ? "replanejado p/ " : ""}${dd(ul)}${u.equip_cad ? " · " + (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : ""}</small></button>${btRep(u)}</span>`; }).join("") + `</div>` : "") +
+        atrasados.map(u => { const ul = u.rp ? u.rp.nova_data : u.ultData; return `<span class="atr-grupo"><button class="atr-it" data-dia="${ul}" title="${esc(u.site + " — " + u.tecnico + (u.equip_faltando ? "\nFalta: " + u.equip_faltando : ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp && u.rp.tecnico || u.tecnico))} <small>· ${u.rp ? "replanejado p/ " : ""}${dd(ul)}${u.equip_cad ? " · " + (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : ""}</small></button></span>`; }).join("") + `</div>` : "") +
         (replanejados.length ? `<div class="atr-tit rep-tit">🔁 Replanejados — ${replanejados.length} site(s)</div><div class="atr-lista">` +
-        replanejados.map(u => `<span class="atr-grupo"><button class="atr-it rep-it" data-dia="${u.rp.nova_data}" title="${esc("Antes: " + dataBr(u.rp.data_original) + (u.rp.obs ? "\n" + u.rp.obs : "") + "\nPor " + (u.rp.por || ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp.tecnico || u.tecnico))} <small>· ${dd(u.rp.nova_data)}</small></button>${btRep(u)}</span>`).join("") + `</div>` : "");
+        replanejados.map(u => `<span class="atr-grupo"><button class="atr-it rep-it" data-dia="${u.rp.nova_data}" title="${esc("Antes: " + dataBr(u.rp.data_original) + (u.rp.obs ? "\n" + u.rp.obs : "") + "\nPor " + (u.rp.por || ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp.tecnico || u.tecnico))} <small>· ${dd(u.rp.nova_data)}</small></button></span>`).join("") + `</div>` : "");
     } else { boxA.hidden = true; boxA.innerHTML = ""; }
     dias.forEach(d => {
       const rs = (porDia[d] || []).slice().sort((a, b) => ordem[sitItem(a)] - ordem[sitItem(b)] || a.site.localeCompare(b.site));
       const fin = rs.filter(r => sitItem(r) === "Finalizado").length, wd = SEMANA[new Date(d + "T12:00:00").getDay()];
-      const itens = rs.slice(0, 4).map(r => { const st = sitItem(r); return `<div class="cal-it ${CLS_AG[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + (st === "Congelado" ? "Congelado (replanejar)" : st) + (r._replan ? " — replanejado" : ""))}">${r._replan ? "🔁 " : ""}${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>`; }).join("");
+      const itens = rs.slice(0, 4).map(r => { const st = sitItem(r), u = uDe(r);
+        return `<div class="cal-it ${CLS_AG[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + st + (r._replan ? " — replanejado" : ""))}">${r._replan ? "🔁 " : ""}${esc(r.site)} · ${esc(primeiroNome(r.tecnico))}</div>` +
+          (st === "Atrasado" && !r._replan && u.mes ? btRep(u) : ""); }).join("");
       h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
     const fora = rows.filter(r => dias.indexOf(r.data) < 0);
