@@ -193,3 +193,4 @@ fieldset.campo legend{margin-bottom:4px}
 .modal-caixa .campo{display:block;margin:10px 0}
 .modal-caixa .campo input{width:100%;box-sizing:border-box}
 .bt-rep-sal{background:#dc2626!important;color:#fff!important;border-color:#dc2626!important}
+.bt-rep-cal{display:block;width:100%;margin:2px 0 3px;padding:2px 4px;font-size:11px}
