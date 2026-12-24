@@ -345,7 +345,9 @@
     const planRows = rows.filter(r => !jf || (dPlan(r) && naJan(dPlan(r))));
     const planejado = planRows.length;
     const metaD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem).length;
-    const fins = rows.filter(r => r.sit === "Finalizada" && naJan(dataExec(r)));
+    // mesma conclusão (site + data) em 2 idas/ciclos conta 1 vez só
+    const vistos = new Set();
+    const fins = rows.filter(r => r.sit === "Finalizada" && naJan(dataExec(r))).filter(r => { const k = kSite(r.site) + "|" + dataExec(r); if (vistos.has(k)) return false; vistos.add(k); return true; });
     const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
     const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
     const pendD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem && r.sit !== "Finalizada").length;
@@ -640,6 +642,7 @@
     Object.values(sites).forEach(u => {
       if (u.ag === "Finalizado") {   // finalizado: verde no dia em que CONCLUIU; os dias planejados antes ficam cinza
         const d = dataExec(u) || u.ultData; if (!d) return;
+        if ((porDia[d] || []).some(x => x._fin && kSite(x.site) === kSite(u.site))) return;   // mesma conclusão de 2 idas: mostra 1 vez
         const r = Object.assign({}, u.linhas[u.linhas.length - 1], { data: d, _fin: true });
         (porDia[d] = porDia[d] || []).push(r); return;
       }
