@@ -639,7 +639,7 @@
     const replanejados = Object.values(sites).filter(u => u.rp && u.ag !== "Finalizado" && u.ag !== "Atrasado").sort((a, b) => a.rp.nova_data.localeCompare(b.rp.nova_data));
     const btRep = u => ehAdmin() ? `<button class="bt-rep bt-rep-cal" data-rep="${esc(u.mes + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
     const boxA = $("#agenda-atr");
-    if (atrasados.length || replanejados.length) {
+    if (false) {   // ALTERADO (24/12/2026): quadro de atrasados lá em cima saiu — os atrasados aparecem nos dias, com o botão Replanejar
       boxA.hidden = false;
       boxA.innerHTML = (atrasados.length ? `<div class="atr-tit">⚠️ Atrasados — ${atrasados.length} site(s) com a última data já vencida e não 100%</div><div class="atr-lista">` +
         atrasados.map(u => { const ul = u.rp ? u.rp.nova_data : u.ultData; return `<span class="atr-grupo"><button class="atr-it" data-dia="${ul}" title="${esc(u.site + " — " + u.tecnico + (u.equip_faltando ? "\nFalta: " + u.equip_faltando : ""))}"><b>${esc(u.site)}</b> · ${esc(primeiroNome(u.rp && u.rp.tecnico || u.tecnico))} <small>· ${u.rp ? "replanejado p/ " : ""}${dd(ul)}${u.equip_cad ? " · " + (u.equip_fin || 0) + "/" + u.equip_cad + " equip." : ""}</small></button></span>`; }).join("") + `</div>` : "") +
