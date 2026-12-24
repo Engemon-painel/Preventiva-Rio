@@ -209,7 +209,7 @@
   function sitesDaFolha(f) {
     const j = janelaFolha(f), set = new Set();
     Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
-      porSite(PREV.filter(r => r.mes === m)).forEach(u => {
+      porIda(PREV.filter(r => r.mes === m)).forEach(u => {
         const d = dataExec(u);
         const up = u.ultData || u.data;
         if ((up && up >= j.ini && up <= j.fim) || (u.sit === "Finalizada" && d >= j.ini && d <= j.fim)) set.add(m + "|" + chaveU(u));
@@ -221,7 +221,7 @@
   function sitesFinalizados() {
     const out = [];
     Array.from(new Set(PREV.map(r => r.mes))).forEach(m => {
-      porSite(PREV.filter(r => r.mes === m)).forEach(u => {
+      porIda(PREV.filter(r => r.mes === m)).forEach(u => {
         if (u.sit === "Finalizada") out.push({ chave: m + "|" + chaveU(u), dt: dataExec(u) });
       });
     });
@@ -253,7 +253,23 @@
   // NOVO (24/12/2026): uma "ida ao site" = site + CICLO. A base nova traz o mesmo site em 2 ciclos
   //   (ex.: RJOGS 16/11 = 16-NOV À 15-DEZ e 14 a 16/12 = 16-DEZ À 15-JAN) — cada ciclo conta separado.
   const chaveU = r => (kSite(r.site) || "?") + "|" + String(r.ciclo || "");
+  // NOVO (24/12/2026): com FOLHA escolhida, TODO o painel conta 1 por SITE:
+  //   o site é Finalizado se alguma ida dele chegou a 100% dentro da folha (pela Data conclusão);
+  //   senão vale a ida mais recente. Sem folha, conta por ida (site + ciclo), como antes.
+  const chaveV = r => F.folha ? (kSite(r.site) || "?") : chaveU(r);
   function porSite(rows) {
+    const idas = porIda(rows);
+    if (!F.folha) return idas;
+    const j = janelaFolha(F.folha), g = {};
+    idas.forEach(u => { const k = kSite(u.site) || "?"; (g[k] = g[k] || []).push(u); });
+    return Object.keys(g).map(k => {
+      const us = g[k];
+      const fin = us.filter(u => u.sit === "Finalizada" && dataExec(u) >= j.ini && dataExec(u) <= j.fim).sort((a, b) => dataExec(b).localeCompare(dataExec(a)));
+      const rep = fin[0] || us.slice().sort((a, b) => String(b.ultData).localeCompare(String(a.ultData)))[0];
+      return Object.assign({}, rep, { linhas: us.reduce((t, u) => t.concat(u.linhas), []).sort((a, b) => String(a.data).localeCompare(String(b.data))) });
+    });
+  }
+  function porIda(rows) {
     const g = {};
     rows.forEach(r => { const k = chaveU(r); (g[k] = g[k] || []).push(r); });
     return Object.keys(g).map(k => {
@@ -449,7 +465,7 @@
     // ALTERADO: GRÁFICO por dia (data da base): barras empilhadas de equipamentos do inventário dos sites planejados no dia
     //   verde = executados · cinza = faltam. Tooltip mostra cada site: executados/inventário.
     const sitesUn = {};
-    porSite(rows).forEach(u => { sitesUn[chaveU(u)] = u; });
+    porSite(rows).forEach(u => { sitesUn[chaveV(u)] = u; });
     // ALTERADO (24/12/2026): cada site entra UMA vez, na data da ÚLTIMA execução
     //   (100% = Data conclusão; senão = última data planejada)
     const porDia = {};
@@ -624,8 +640,8 @@
     $("#agenda-titulo").textContent = "Agenda — " + mesRot(F.mes);
     const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
     const sites = {};
-    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); sites[chaveU(u) + "|" + u.mes] = u; });
-    const uDe = r => sites[chaveU(r) + "|" + r.mes] || { ag: "A fazer", ultData: r.data };
+    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); sites[chaveV(u) + (F.folha ? "" : "|" + u.mes)] = u; });
+    const uDe = r => sites[chaveV(r) + (F.folha ? "" : "|" + r.mes)] || { ag: "A fazer", ultData: r.data };
     // situação de cada item (linha planejada) no dia
     const sitItem = r => {
       const u = uDe(r);
@@ -705,7 +721,7 @@
   // ---------- janela Replanejar (nova data + técnico) ----------
   function abrirReplan(chave) {
     const p = chave.split("|"), mes = p[0], ciclo = p[1], site = p.slice(2).join("|");
-    const u = porSite(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site) && String(r.ciclo || "") === ciclo))[0];
+    const u = porIda(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site) && String(r.ciclo || "") === ciclo))[0];
     if (!u) return;
     const rp = replanDe(mes, site, ciclo), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
     let m = $("#modal-rep");
