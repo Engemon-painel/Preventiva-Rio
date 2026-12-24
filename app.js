@@ -120,6 +120,7 @@
     const bl = (EU && EU.bloqueios || "").split(",");
     $$('.aba[data-tela="base"]').forEach(b => { b.hidden = bl.indexOf("bases") >= 0; });
     $$('.aba[data-tela="usuarios"]').forEach(b => { b.hidden = bl.indexOf("usuarios") >= 0; });
+    $$('.aba[data-tela="faturamento"]').forEach(b => { b.hidden = !podeFat(); });
     montarFiltros();
     irPara(TELA);
   }
@@ -128,6 +129,7 @@
   $("#abas").addEventListener("click", e => { const b = e.target.closest(".aba"); if (b) irPara(b.dataset.tela); });
   function irPara(t) {
     if (document.body.classList.contains("admin") === false && (t === "base" || t === "usuarios")) t = "painel";
+    if (t === "faturamento" && !podeFat()) t = "painel";
     TELA = t;
     $$(".aba").forEach(b => b.classList.toggle("on", b.dataset.tela === t));
     $$("section.tela").forEach(s => { s.hidden = s.dataset.tela !== t; });
@@ -250,6 +252,7 @@
     else if (TELA === "agenda") desenharAgenda();
     else if (TELA === "lista") desenharLista();
     else if (TELA === "usuarios") desenharUsuarios();
+    else if (TELA === "faturamento") desenharFaturamento();
   }
 
   // ALTERADO: o painel conta por SITE (um site com vários dias planejados conta 1 vez).
@@ -631,6 +634,9 @@
   //   Depois de replanejado: todos os dias antigos ficam cinza e o site aparece na nova data.
   // NOVO (24/12/2026): validação do replanejamento (Damares, Jean, Lívia) — Pendente / Validado / Recusado
   const stVal = rp => { const v = String(rp && rp.validacao || "").trim(); return v === "Validado" || v === "Recusado" ? v : "Pendente"; };
+  // NOVO (24/12/2026): "troca de técnico" = editado na MESMA data (não é replanejamento: não fica azul e não precisa validar)
+  const ehTroca = rp => !!rp && String(rp.nova_data || "") === String(rp.data_original || "");
+  const ehRepValido = x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")) && !ehTroca(x);
   const ICO_VAL = { Pendente: "⏳", Validado: "✅", Recusado: "❌" };
   const ROT_VREP = { Pendente: "Aguardando validação", Validado: "Validado", Recusado: "Recusado" };
   const textoVal = rp => ROT_VREP[stVal(rp)] + (rp && rp.validado_por ? " por " + rp.validado_por + (rp.validado_em ? " em " + dataBr(String(rp.validado_em).slice(0, 10)) : "") : "") + (rp && rp.obs_validacao ? " — " + rp.obs_validacao : "");
@@ -650,7 +656,7 @@
     $("#agenda-titulo").textContent = "Agenda — " + mesRot(F.mes);
     const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
     const sites = {};
-    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); sites[chaveV(u) + (F.folha ? "" : "|" + u.mes)] = u; });
+    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); if (ehTroca(u.rp)) { u.troca = u.rp; u.rp = null; } sites[chaveV(u) + (F.folha ? "" : "|" + u.mes)] = u; });
     const uDe = r => sites[chaveV(r) + (F.folha ? "" : "|" + r.mes)] || { ag: "A fazer", ultData: r.data };
     // situação de cada item (linha planejada) no dia
     const sitItem = r => {
@@ -685,7 +691,7 @@
     const atrasados = Object.values(sites).filter(u => u.ag === "Atrasado").sort((a, b) => String(a.rp ? a.rp.nova_data : a.ultData).localeCompare(String(b.rp ? b.rp.nova_data : b.ultData)) || a.site.localeCompare(b.site));
     const replanejados = Object.values(sites).filter(u => u.rp && u.ag !== "Finalizado" && u.ag !== "Atrasado").sort((a, b) => a.rp.nova_data.localeCompare(b.rp.nova_data));
     const btRep = u => ehAdmin() ? `<button class="bt-rep bt-rep-cal" data-rep="${esc(u.mes + "|" + u.ciclo + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
-    const pend = REPLAN.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")) && stVal(x) === "Pendente").length;
+    const pend = REPLAN.filter(x => ehRepValido(x) && stVal(x) === "Pendente").length;
     const bv = $("#bt-validar");
     if (bv) { bv.hidden = !PODE_VALIDAR; bv.textContent = "🛂 Validar replanejamentos" + (pend ? " (" + pend + " pendente" + (pend > 1 ? "s" : "") + ")" : ""); bv.classList.toggle("tem-pend", pend > 0); bv.onclick = abrirValidacao; }
     const boxA = $("#agenda-atr");
@@ -703,7 +709,10 @@
         // ALTERADO (24/12/2026): replanejado fica AZUL — na nova data (🔁 + validação) e na data antiga ("SITE → nova data")
         const rpI = st !== "Finalizado" ? (r._replan || u.rp) : null, novo = !!r._replan;
         const tit = r.site + " — " + (rpI ? "replanejado por " + (rpI.por || "—") + " de " + dataBr(rpI.data_original) + " para " + dataBr(rpI.nova_data) + " · técnico " + (rpI.tecnico || "—") + " · " + textoVal(rpI) : r.tecnico + " — " + st);
-        return `<div class="cal-it ${rpI ? (novo ? "s-rep" : "s-rep-ant") : CLS_AG[st]}" title="${esc(tit)}">${rpI ? (novo ? "🔁" + ICO_VAL[stVal(rpI)] + " " + esc(r.site) : esc(r.site) + " → " + dd(rpI.nova_data)) + (novo ? `<small class="rep-por">por ${esc(nomeCurto(rpI.por))}</small>` : "") : esc(r.site)}</div>` +
+        const tr = !rpI && st !== "Finalizado" && st !== "Congelado" && u.troca && r.data === u.ultData ? u.troca : null;   // técnico que vai (editado)
+        const edit = ehAdmin() && !rpI && (st === "A fazer" || st === "Em andamento") && u.mes && r.data === u.ultData
+          ? `<button class="bt-edit" data-rep="${esc(u.mes + "|" + u.ciclo + "|" + u.site)}" title="Editar: técnico que vai / data">✏️</button>` : "";
+        return `<div class="cal-it ${rpI ? (novo ? "s-rep" : "s-rep-ant") : CLS_AG[st]}${edit ? " com-edit" : ""}" title="${esc(tr ? tit + " · técnico que vai: " + tr.tecnico + " (por " + (tr.por || "—") + ")" : tit)}">${edit}${rpI ? (novo ? "🔁" + ICO_VAL[stVal(rpI)] + " " + esc(r.site) : esc(r.site) + " → " + dd(rpI.nova_data)) + (novo ? `<small class="rep-por">por ${esc(nomeCurto(rpI.por))}</small>` : "") : esc(r.site) + (tr ? `<small class="rep-por">👷 ${esc(nomeCurto(tr.tecnico))}</small>` : "")}</div>` +
           (st === "Atrasado" && !r._replan && u.mes ? btRep(u) : ""); }).join("");
       h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
@@ -716,7 +725,7 @@
     }));
     const det = $("#dia-detalhe");
     if (DIA_SEL && dias.indexOf(DIA_SEL) >= 0) {
-      const rs = (porDia[DIA_SEL] || []).map(r => Object.assign({}, r, { ag: sitItem(r), _u: uDe(r) }));
+      const rs = (porDia[DIA_SEL] || []).map(r => { const u = uDe(r); return Object.assign({}, r, { ag: sitItem(r), _u: u }, u.troca && r.data === u.ultData ? { tecnico: u.troca.tecnico + " (era " + r.tecnico + ")" } : {}); });
       det.hidden = false;
       det.innerHTML = `<div class="linha-titulo"><h2>${SEMANA[new Date(DIA_SEL + "T12:00:00").getDay()]}, ${dataBr(DIA_SEL)} — ${rs.length} preventiva(s)</h2><button class="bt bt-mini" id="bt-fecha-dia">Fechar</button></div>` +
         (rs.length ? tabelaLinhas(rs, ["site", "uf", "tecnico", "pop", "acao", "ag", "execucao", "equip_faltando", "executores", "validacao", "rep"]) : `<p class="nota">Nada planejado neste dia.</p>`);
@@ -731,7 +740,7 @@
         `<p class="nota">Linhas da base com data de outro mês (ex.: pendentes do planejamento anterior que são do mesmo ciclo) ou sem data.</p>` +
         tabelaLinhas(fora.map(r => Object.assign({}, r, { ag: sitItem(r), _u: uDe(r) })), ["data", "site", "uf", "tecnico", "pop", "ag", "execucao", "equip_faltando", "executores", "validacao", "rep"]);
     } else cf.hidden = true;
-    $$(".bt-rep").forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); abrirReplan(b.dataset.rep); }));
+    $$(".bt-rep, .bt-edit").forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); abrirReplan(b.dataset.rep); }));
   }
 
   // ---------- janela Replanejar (nova data + técnico) ----------
@@ -739,17 +748,17 @@
     const p = chave.split("|"), mes = p[0], ciclo = p[1], site = p.slice(2).join("|");
     const u = porIda(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site) && String(r.ciclo || "") === ciclo))[0];
     if (!u) return;
-    const rp = replanDe(mes, site, ciclo), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
+    const rp = replanDe(mes, site, ciclo), editar = u.sit !== "Finalizada" && u.ultData >= hojeIso() && (!rp || ehTroca(rp)), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
     let m = $("#modal-rep");
     if (!m) { m = document.createElement("div"); m.id = "modal-rep"; m.className = "modal-rep"; document.body.appendChild(m); }
     m.innerHTML = `<form class="modal-caixa" id="form-rep">
-      <h2>Replanejar <b>${esc(u.site)}</b></h2>
+      <h2>${editar ? "✏️ Editar" : "Replanejar"} <b>${esc(u.site)}</b></h2>
       <p class="nota">Planejado: ${u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", ")} · ${esc(u.tecnico)}${u.equip_cad ? ` · ${u.equip_fin || 0}/${u.equip_cad} equip.` : ""}${u.equip_faltando ? `<br>Falta: ${esc(u.equip_faltando)}` : ""}</p>
-      ${rp ? `<p class="val-rep val-${stVal(rp)}">${ICO_VAL[stVal(rp)]} ${esc(textoVal(rp))}<br><small>Ao salvar uma alteração, volta para "Aguardando validação".</small></p>` : `<p class="nota">Depois de salvo, o replanejamento fica <b>⏳ Aguardando validação</b> (Damares, Jean ou Lívia).</p>`}
-      <label class="campo">Nova data<input type="date" id="rep-data" required value="${rp ? rp.nova_data : ""}" min="${hojeIso()}"></label>
+      ${editar ? `<p class="nota">Deixe a <b>mesma data</b> (${dataBr(u.ultData)}) para só trocar o <b>técnico que vai</b> — não precisa validar.<br>Se mudar a data, vira <b>replanejamento</b> (azul) e vai para validação (Damares, Jean ou Lívia).</p>` : rp ? `<p class="val-rep val-${stVal(rp)}">${ICO_VAL[stVal(rp)]} ${esc(textoVal(rp))}<br><small>Ao salvar uma alteração, volta para "Aguardando validação".</small></p>` : `<p class="nota">Depois de salvo, o replanejamento fica <b>⏳ Aguardando validação</b> (Damares, Jean ou Lívia).</p>`}
+      <label class="campo">${editar ? "Data" : "Nova data"}<input type="date" id="rep-data" required value="${rp ? rp.nova_data : (editar ? u.ultData : "")}" min="${editar && u.ultData < hojeIso() ? u.ultData : hojeIso()}"></label>
       <label class="campo">Técnico que vai<input id="rep-tec" list="rep-tecs" required placeholder="Escolha ou digite o técnico" value="${esc(rp ? rp.tecnico : "")}"><datalist id="rep-tecs">${tecs.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
       <label class="campo">Observação<input id="rep-obs" value="${esc(rp ? rp.obs : "")}" placeholder="ex.: falta condensadora, acesso liberado dia 26"></label>
-      <div class="botoes"><button class="bt bt-rep-sal" type="submit">💾 Salvar</button>${rp ? `<button class="bt" type="button" id="rep-desfaz">Desfazer replanejamento</button>` : ""}<button class="bt" type="button" id="rep-cancela">Cancelar</button></div>
+      <div class="botoes"><button class="bt bt-rep-sal" type="submit">💾 Salvar</button>${rp ? `<button class="bt" type="button" id="rep-desfaz">${ehTroca(rp) ? "Desfazer edição" : "Desfazer replanejamento"}</button>` : ""}<button class="bt" type="button" id="rep-cancela">Cancelar</button></div>
       <div class="msg" id="rep-msg"></div></form>`;
     m.hidden = false;
     const fecha = () => { m.hidden = true; };
@@ -778,10 +787,10 @@
     let filtro = "Pendente";
     const fecha = () => { m.hidden = true; };
     const montar = () => {
-      const lista = REPLAN.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")))
+      const lista = REPLAN.filter(ehRepValido)
         .filter(x => !filtro || stVal(x) === filtro)
         .sort((a, b) => ordemV[stVal(a)] - ordemV[stVal(b)] || String(a.nova_data).localeCompare(String(b.nova_data)) || String(a.site).localeCompare(String(b.site)));
-      const conta = st => REPLAN.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")) && stVal(x) === st).length;
+      const conta = st => REPLAN.filter(x => ehRepValido(x) && stVal(x) === st).length;
       m.innerHTML = `<div class="modal-caixa modal-larga">
         <div class="linha-titulo"><h2>🛂 Validar replanejamentos</h2><button class="bt bt-mini" type="button" id="val-fecha">Fechar</button></div>
         <p class="nota">Confira se a Claro foi avisada da reprogramação (ex.: e-mail) e clique em <b>Validar</b>. Para <b>Recusar</b>, escreva o motivo.</p>
@@ -815,6 +824,58 @@
     m.onclick = ev => { if (ev.target === m) fecha(); };
   }
 
+  // ---------------------------------------------------------------- faturamento
+  // NOVO (24/12/2026): valor do contrato de cada site (aba Planta da base). Site 100% = valor inteiro a faturar.
+  //   Só aparece para quem tem "💰 Pode ver Faturamento" marcado em Usuários (o valor nem chega para os outros).
+  const podeFat = () => !!EU && !!EU.faturamento;
+  const brl = v => (+v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  let ORD_FAT = { col: "sit", dir: 1 };
+  function desenharFaturamento() {
+    const us = porSite(filtradas()).map(u => {
+      const v = u.valor === "" || u.valor == null ? null : +String(u.valor).replace(",", ".");
+      const fin = u.sit === "Finalizada", de = fin ? dataExec(u) : "";
+      return Object.assign(u, { _v: isNaN(v) ? null : v, _fat: fin && v ? v : 0, _pend: !fin && v ? v : 0, _folha: de ? mesRot(folhaMes(folhaDe(de))) : "" });
+    });
+    const soma = (l, k) => l.reduce((t, u) => t + (u[k] || 0), 0);
+    const tot = soma(us, "_v"), fat = soma(us, "_fat"), pend = soma(us, "_pend");
+    const nFin = us.filter(u => u.sit === "Finalizada").length, semV = us.filter(u => u._v == null);
+    const per = F.folha ? "folha " + folhaRot(F.folha) : mesRot(F.mes);
+    $("#fat-kpis").innerHTML =
+      `<div class="kpi"><div class="k-rot">💼 Valor contratado</div><div class="k-val">${brl(tot)}</div><div class="k-sub">${us.length} site(s) · ${esc(per)}</div></div>` +
+      `<div class="kpi fin"><div class="k-rot">✅ A faturar (100%)</div><div class="k-val">${brl(fat)}</div><div class="k-sub">${nFin} site(s) com todos os equipamentos feitos</div></div>` +
+      `<div class="kpi atr"><div class="k-rot">⏳ Pendente</div><div class="k-val">${brl(pend)}</div><div class="k-sub">${us.length - nFin} site(s) ainda não 100%</div></div>` +
+      `<div class="kpi val"><div class="k-rot">📈 % faturado</div><div class="k-val">${tot ? (fat / tot * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%" : "—"}</div><div class="k-sub">do valor contratado${semV.length ? ` · ${semV.length} sem valor na Planta` : ""}</div></div>`;
+    // por UF
+    const ufs = {};
+    us.forEach(u => { const k = u.uf || "—"; const o = ufs[k] = ufs[k] || { n: 0, fin: 0, v: 0, fat: 0 }; o.n++; if (u.sit === "Finalizada") o.fin++; o.v += u._v || 0; o.fat += u._fat; });
+    $("#fat-uf").innerHTML = `<thead><tr><th>UF</th><th>Sites</th><th>100%</th><th>Valor contratado</th><th>A faturar</th><th>Pendente</th><th>% faturado</th></tr></thead><tbody>` +
+      Object.keys(ufs).sort().map(k => { const o = ufs[k]; return `<tr><td><b>${esc(k)}</b></td><td>${o.n}</td><td>${o.fin}</td><td class="num">${brl(o.v)}</td><td class="num">${brl(o.fat)}</td><td class="num">${brl(o.v - o.fat)}</td><td>${o.v ? (o.fat / o.v * 100).toFixed(1).replace(".", ",") + "%" : "—"}</td></tr>`; }).join("") +
+      `<tr class="total"><td>Total</td><td>${us.length}</td><td>${nFin}</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td class="num">${brl(tot - fat)}</td><td>${tot ? (fat / tot * 100).toFixed(1).replace(".", ",") + "%" : "—"}</td></tr></tbody>`;
+    // por site
+    const ordSit = { "Finalizada": 0, "Parcial": 1, "Em andamento": 2, "Atrasada": 3, "A fazer": 4 };
+    const val = { site: u => u.site, uf: u => u.uf, sit: u => ordSit[u.sit] ?? 9, conc: u => dataExec(u), v: u => u._v || 0, fat: u => u._fat, pend: u => u._pend };
+    const o = ORD_FAT, f = val[o.col] || val.sit;
+    us.sort((a, b) => { const x = f(a), y = f(b); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * o.dir || String(a.site).localeCompare(String(b.site)); });
+    const th = (c, t) => `<th data-col="${c}" class="ord">${t}${o.col === c ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+    $("#fat-site").innerHTML = `<thead><tr>${th("site", "Site")}${th("uf", "UF")}<th>Ciclo</th><th>Datas planejadas</th>${th("sit", "Situação")}<th>Equip.</th>${th("conc", "Conclusão")}<th>Folha</th>${th("v", "Valor contrato")}${th("fat", "A faturar")}${th("pend", "Pendente")}</tr></thead><tbody>` +
+      us.map(u => `<tr><td><b>${esc(u.site)}</b></td><td>${esc(u.uf)}</td><td><small>${esc(u.ciclo || "")}</small></td><td><small>${u.linhas.map(r => dataBr(r.data).slice(0, 5)).filter(Boolean).join(", ")}</small></td>` +
+        `<td>${pillSit(u.sit)}</td><td>${u.equip_cad ? (u.equip_fin || 0) + "/" + u.equip_cad : "—"}</td><td>${u.sit === "Finalizada" ? dataBr(dataExec(u)) : ""}</td><td>${esc(u._folha)}</td>` +
+        `<td class="num">${u._v == null ? `<span class="tag alerta">sem valor na Planta</span>` : brl(u._v)}</td><td class="num"><b>${u._fat ? brl(u._fat) : ""}</b></td><td class="num">${u._pend ? brl(u._pend) : ""}</td></tr>`).join("") +
+      `<tr class="total"><td colspan="8">Total (${us.length} sites · ${nFin} a faturar)</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td class="num">${brl(pend)}</td></tr></tbody>`;
+    $$("#fat-site th.ord").forEach(t => t.addEventListener("click", () => { const c = t.dataset.col; ORD_FAT = { col: c, dir: ORD_FAT.col === c ? -ORD_FAT.dir : (c === "v" || c === "fat" || c === "pend" ? -1 : 1) }; desenharFaturamento(); }));
+    $("#fat-nota").textContent = (F.folha ? "Folha " + folhaRot(F.folha) + ": um site conta 1 vez; a faturar = 100% com conclusão dentro da folha." : "Período: " + mesRot(F.mes) + ".") +
+      " Valor = soma do Total Esperado da aba Planta. Parcial não fatura." + (semV.length ? " Sem valor na Planta: " + semV.map(u => u.site).join(", ") + "." : "");
+    $("#bt-fat-xlsx").onclick = () => {
+      if (!window.XLSX || !XLSX.utils) return;
+      const dados = us.map(u => ({ Site: u.site, UF: u.uf, Ciclo: u.ciclo || "", "Datas planejadas": u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", "), "Situação": u.sit,
+        "Equip. feitos": +u.equip_fin || 0, "Equip. inventário": +u.equip_cad || 0, "Conclusão": u.sit === "Finalizada" ? dataBr(dataExec(u)) : "", Folha: u._folha,
+        "Valor contrato": u._v, "A faturar": u._fat, Pendente: u._pend }));
+      const wb = XLSX.utils.book_new(), ws = XLSX.utils.json_to_sheet(dados);
+      XLSX.utils.book_append_sheet(wb, ws, "Faturamento");
+      XLSX.writeFile(wb, `Faturamento_Claro_Arcon_${F.folha ? "folha_" + F.folha : F.mes}.xlsx`);
+    };
+  }
+
   // ---------------------------------------------------------------- lista
   const COLS = {
     data: ["Data", r => dataBr(r.data)], uf: ["UF", r => esc(r.uf)], site: ["Site", r => `<b>${esc(r.site)}</b>`], pop: ["POP", r => esc(r.pop)],
@@ -822,7 +883,9 @@
     periodo: ["Período", r => esc(r.periodo)], empresa: ["Empresa", r => esc(r.empresa)], tipo: ["Tipo", r => esc(r.tipo)], condicao: ["Condição", r => esc(r.condicao)],
     ciclo: ["Ciclo", r => esc(r.ciclo)], sit: ["Situação", r => pillSit(r.sit)], status: ["Status", r => esc(r.status)],
     ag: ["Situação", r => `<span class="sit ${CLS_AG[r.ag] || ""}">${esc(r.ag === "Congelado" ? "Congelado" : r.ag)}</span>${r._replan ? " 🔁" : ""}`],
-    rep: ["", r => r._u && ehAdmin() && r._u.ag !== "Finalizado" && (r._u.ag === "Atrasado" || r._u.rp) ? `<button class="bt-rep" data-rep="${esc(r._u.mes + "|" + r._u.ciclo + "|" + r._u.site)}">Replanejar</button>` : ""],
+    rep: ["", r => !(r._u && ehAdmin() && r._u.ag !== "Finalizado" && r._u.mes) ? "" : (r._u.ag === "Atrasado" || r._u.rp)
+      ? `<button class="bt-rep" data-rep="${esc(r._u.mes + "|" + r._u.ciclo + "|" + r._u.site)}">Replanejar</button>`
+      : `<button class="bt-edit bt-edit-tab" data-rep="${esc(r._u.mes + "|" + r._u.ciclo + "|" + r._u.site)}">✏️ Editar</button>`],
     inicio: ["Início (execução)", r => dataBr(r.inicio)], fim: ["Fim", r => dataBr(r.fim)], equipamento: ["Equipamento", r => esc(r.equipamento)],
     executor: ["Executor", r => esc(r.executor)], validacao: ["Validação", r => pillVal(r.validacao)],
     execucao: ["Execução (equip.)", r => r.execucao ? `<span class="sit ${CLS_SIT[situacao({ execucao: r.execucao })] || ""}">${esc(r.execucao.replace("Divergente (equipamentos da validação diferentes do inventário)", "Divergente"))}</span>` + (r.equip_cad ? ` <small>${esc(r.equip_fin || 0)}/${esc(r.equip_cad)}</small>` : "") : ""],
@@ -885,7 +948,8 @@
     ["execucao", h => h === "execucao"], ["equip_cad", h => h === "equip. cadastrados" || h === "equip. inventario"], ["equip_fin", h => h === "equip. finalizados"],
     ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"],
     ["data_conclusao", h => h === "data conclusao"],
-    ["executores", h => h === "executores"], ["executores_pend", h => h === "executores pendentes"]
+    ["executores", h => h === "executores"], ["executores_pend", h => h === "executores pendentes"],
+    ["valor", h => h === "valor (planta)" || h === "valor contrato (planta)" || h === "valor"]
   ];
   const DATAS = ["data", "inicio", "fim", "data_conclusao"];
   function paraIso(v) {
@@ -912,8 +976,46 @@
       if (!r.site && !r.data) return;
       regs.push(r);
     });
-    const faltam = MAPA.map(x => x[0]).filter(k => !(k in idx));
-    return { regs, faltam };
+    // NOVO (24/12/2026): valor de cada site lido direto da aba "Planta" (ou "Valores") da mesma planilha
+    const vb = valoresDaBase();
+    let comValor = 0;
+    if (vb) regs.forEach(r => { if (r.valor === undefined || r.valor === "") { const v = vb.mapa[kSiteV(r.site)]; r.valor = v == null ? "" : String(Math.round(v * 100) / 100); } if (r.valor !== "") comValor++; });
+    const faltam = MAPA.map(x => x[0]).filter(k => !(k in idx) && !(k === "valor" && vb));
+    return { regs, faltam, valores: vb ? { aba: vb.aba, comValor } : null };
+  }
+  const APELIDOS_SITE = { MCECV: "MCEBC" };   // site com nome diferente no planejamento e na Planta
+  const kSiteV = s => { const k = String(s || "").toUpperCase().replace(/[\s-]/g, ""); return APELIDOS_SITE[k] || k; };
+  function valoresDaBase() {
+    const nomes = LIDO.wb.SheetNames;
+    const achar = n => nomes.find(x => semAc(x) === n);
+    // 1) aba Planta: Local / local SCM / Total Esperado (soma por site)
+    const ap = achar("planta");
+    if (ap) {
+      const aoa = XLSX.utils.sheet_to_json(LIDO.wb.Sheets[ap], { header: 1, raw: true, defval: "" });
+      const ic = aoa.findIndex(l => { const hs = l.map(semAc); return hs.indexOf("local") >= 0 && hs.indexOf("total esperado") >= 0; });
+      if (ic >= 0) {
+        const cab = aoa[ic].map(semAc), jL = cab.indexOf("local"), jS = cab.indexOf("local scm"), jT = cab.indexOf("total esperado"), mapa = {};
+        aoa.slice(ic + 1).forEach(l => {
+          const loc = String(l[jL] || "").trim(); if (!loc) return;
+          const v = +String(l[jT] === "" ? 0 : l[jT]).replace(",", ".") || 0;
+          const ks = new Set([kSiteV(loc), jS >= 0 ? kSiteV(l[jS]) : ""].concat(loc.split(" - ").map(kSiteV)));
+          ks.forEach(k => { if (k) mapa[k] = (mapa[k] || 0) + v; });
+        });
+        return { aba: ap, mapa };
+      }
+    }
+    // 2) aba Valores (consulta Valores): Site / Valor contrato (Planta)
+    const av = achar("valores");
+    if (av) {
+      const aoa = XLSX.utils.sheet_to_json(LIDO.wb.Sheets[av], { header: 1, raw: true, defval: "" });
+      const ic = aoa.findIndex(l => { const hs = l.map(semAc); return hs.indexOf("site") >= 0 && hs.indexOf("valor contrato (planta)") >= 0; });
+      if (ic >= 0) {
+        const cab = aoa[ic].map(semAc), jS = cab.indexOf("site"), jV = cab.indexOf("valor contrato (planta)"), mapa = {};
+        aoa.slice(ic + 1).forEach(l => { const k = kSiteV(l[jS]); if (k && l[jV] !== "") mapa[k] = +l[jV] || 0; });
+        return { aba: av, mapa };
+      }
+    }
+    return null;
   }
   function mesProvavel(nome, regs) {
     const cont = {};
@@ -960,6 +1062,7 @@
       (foraMes ? `<br><span class="tag">fora do mês</span>${foraMes} linha(s) com data fora de ${esc(mesRot(mes))} (ex.: pendentes do ciclo) — entram na base e aparecem na Agenda em "Fora do calendário".` : "") +
       (ufsEstranhas.length ? `<br><span class="tag alerta">atenção</span>UF estranha: ${ufsEstranhas.map(u => `"${esc(u)}"`).join(", ")} (vai como está).` : "") +
       (r.faltam.length ? `<br><span class="tag">faltam colunas</span>${r.faltam.join(", ")}` : "") +
+      (r.valores ? `<br>💰 Valores da aba <b>${esc(r.valores.aba)}</b>: ${r.valores.comValor} de ${r.regs.length} linhas com valor` : `<br><span class="tag">sem valores</span>a planilha não tem a aba Planta — o Faturamento fica sem R$.`) +
       // conferência da coluna Execução (inventário x validação)
       (() => {
         if (r.faltam.indexOf("execucao") >= 0) return `<br><span class="tag alerta">sem coluna Execução</span>a aba não tem a coluna "Execução" — o painel não vai saber quais sites estão 100%.`;
@@ -991,7 +1094,7 @@
       us.map(u => {
         const eu = String(u.email).toLowerCase() === String(EU.email).toLowerCase();
         const bl = String(u.bloqueios || "").split(",").filter(Boolean).map(b => `<span class="tag alerta">sem ${b === "bases" ? "subir base" : "usuários"}</span>`).join("");
-        return `<tr><td><b>${esc(u.nome)}</b> ${bl}</td><td>${esc(u.email)}</td><td>${u.perfil === "admin" ? "Administrador" : "Usuário"}</td>` +
+        return `<tr><td><b>${esc(u.nome)}</b> ${bl}${u.faturamento ? ` <span class="tag fat">💰 faturamento</span>` : ""}</td><td>${esc(u.email)}</td><td>${u.perfil === "admin" ? "Administrador" : "Usuário"}</td>` +
           `<td>${u.ativo ? (u.tem_senha ? "Ativo" : "Ativo · sem senha ainda") : "<span style='color:var(--erro)'>Desativado</span>"}</td>` +
           `<td style="white-space:nowrap"><button class="bt bt-mini" data-ed="${esc(u.email)}">Editar</button>` +
           (eu ? "" : ` <button class="bt bt-mini" data-at="${esc(u.email)}" data-v="${u.ativo ? "" : "1"}">${u.ativo ? "Desativar" : "Ativar"}</button> <button class="bt bt-mini" data-zs="${esc(u.email)}">Zerar senha</button>`) + `</td></tr>`;
@@ -1001,6 +1104,7 @@
       $("#u-email").value = u.email; $("#u-nome").value = u.nome || ""; $("#u-perfil").value = u.perfil === "admin" ? "admin" : "usuario";
       const bl = String(u.bloqueios || "").split(",");
       $$("#u-bloq input").forEach(i => { i.checked = bl.indexOf(i.value) >= 0; });
+      $("#u-fat").checked = !!u.faturamento;
       const eu = String(u.email).toLowerCase() === String(EU.email).toLowerCase();
       $("#u-bloq").disabled = eu; $("#u-bloq").title = eu ? "Você não pode bloquear a si mesma." : "";
       $("#u-email").focus();
@@ -1018,7 +1122,7 @@
   $("#form-usu").addEventListener("submit", e => {
     e.preventDefault();
     const bloqueios = $$("#u-bloq input").filter(i => i.checked).map(i => i.value).join(",");
-    acaoUsu("salvar_usuario", { dados: { email: $("#u-email").value.trim(), nome: $("#u-nome").value.trim(), perfil: $("#u-perfil").value, bloqueios } });
+    acaoUsu("salvar_usuario", { dados: { email: $("#u-email").value.trim(), nome: $("#u-nome").value.trim(), perfil: $("#u-perfil").value, bloqueios, faturamento: $("#u-fat").checked } });
   });
   $("#form-usu").addEventListener("reset", () => { $("#u-bloq").disabled = false; $("#msg-usu").textContent = ""; });
 
