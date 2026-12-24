@@ -46,7 +46,7 @@
   }
 
   // ---------------------------------------------------------------- estado
-  let EU = null, PREV = [], USUARIOS = [], REPLAN = [];
+  let EU = null, PREV = [], USUARIOS = [], REPLAN = [], PODE_VALIDAR = false;
   const F = { mes: "", folha: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
   let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null, FOLHA_AUTO = false;
   const ORD = {};   // ordenação de cada tabela { col, dir }
@@ -87,6 +87,7 @@
     }
     if (d.usuarios) USUARIOS = d.usuarios;
     if (d.replan) REPLAN = d.replan;
+    if (d.pode_validar !== undefined) PODE_VALIDAR = !!d.pode_validar;
   }
 
   // ---------------------------------------------------------------- login
@@ -628,6 +629,11 @@
   //   Site com 2+ dias que passou da ÚLTIMA data e não está 100%: os dias anteriores ficam CONGELADOS (cinza)
   //   e a última data fica ATRASADO (vermelho) com o botão Replanejar (nova data + técnico).
   //   Depois de replanejado: todos os dias antigos ficam cinza e o site aparece na nova data.
+  // NOVO (24/12/2026): validação do replanejamento (Damares, Jean, Lívia) — Pendente / Validado / Recusado
+  const stVal = rp => { const v = String(rp && rp.validacao || "").trim(); return v === "Validado" || v === "Recusado" ? v : "Pendente"; };
+  const ICO_VAL = { Pendente: "⏳", Validado: "✅", Recusado: "❌" };
+  const ROT_VREP = { Pendente: "Aguardando validação", Validado: "Validado", Recusado: "Recusado" };
+  const textoVal = rp => ROT_VREP[stVal(rp)] + (rp && rp.validado_por ? " por " + rp.validado_por + (rp.validado_em ? " em " + dataBr(String(rp.validado_em).slice(0, 10)) : "") : "") + (rp && rp.obs_validacao ? " — " + rp.obs_validacao : "");
   const CLS_AG = { "Finalizado": "s-fin", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasado": "s-atr", "Congelado": "s-cong" };
   const ehAdmin = () => !!EU && EU.perfil === "admin";
   const replanDe = (mes, site, ciclo) => REPLAN.find(x => String(x.mes) === mes && kSite(x.site) === kSite(site) && String(x.ciclo || "") === String(ciclo || "") && /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || ""))) || null;
@@ -679,6 +685,9 @@
     const atrasados = Object.values(sites).filter(u => u.ag === "Atrasado").sort((a, b) => String(a.rp ? a.rp.nova_data : a.ultData).localeCompare(String(b.rp ? b.rp.nova_data : b.ultData)) || a.site.localeCompare(b.site));
     const replanejados = Object.values(sites).filter(u => u.rp && u.ag !== "Finalizado" && u.ag !== "Atrasado").sort((a, b) => a.rp.nova_data.localeCompare(b.rp.nova_data));
     const btRep = u => ehAdmin() ? `<button class="bt-rep bt-rep-cal" data-rep="${esc(u.mes + "|" + u.ciclo + "|" + u.site)}" title="Escolher nova data e técnico">Replanejar</button>` : "";
+    const pend = REPLAN.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")) && stVal(x) === "Pendente").length;
+    const bv = $("#bt-validar");
+    if (bv) { bv.hidden = !PODE_VALIDAR; bv.textContent = "🛂 Validar replanejamentos" + (pend ? " (" + pend + " pendente" + (pend > 1 ? "s" : "") + ")" : ""); bv.classList.toggle("tem-pend", pend > 0); bv.onclick = abrirValidacao; }
     const boxA = $("#agenda-atr");
     if (false) {   // ALTERADO (24/12/2026): quadro de atrasados lá em cima saiu — os atrasados aparecem nos dias, com o botão Replanejar
       boxA.hidden = false;
@@ -691,7 +700,10 @@
       const rs = (porDia[d] || []).slice().sort((a, b) => ordem[sitItem(a)] - ordem[sitItem(b)] || a.site.localeCompare(b.site));
       const fin = rs.filter(r => sitItem(r) === "Finalizado").length, wd = SEMANA[new Date(d + "T12:00:00").getDay()];
       const itens = rs.slice(0, 4).map(r => { const st = sitItem(r), u = uDe(r);
-        return `<div class="cal-it ${CLS_AG[st]}" title="${esc(r.site + " — " + r.tecnico + " — " + st + (r._replan ? " — replanejado" : ""))}">${r._replan ? "🔁 " : ""}${esc(r.site)}</div>` +
+        // ALTERADO (24/12/2026): replanejado fica AZUL — na nova data (🔁 + validação) e na data antiga ("SITE → nova data")
+        const rpI = st !== "Finalizado" ? (r._replan || u.rp) : null, novo = !!r._replan;
+        const tit = r.site + " — " + (rpI ? "replanejado por " + (rpI.por || "—") + " de " + dataBr(rpI.data_original) + " para " + dataBr(rpI.nova_data) + " · técnico " + (rpI.tecnico || "—") + " · " + textoVal(rpI) : r.tecnico + " — " + st);
+        return `<div class="cal-it ${rpI ? (novo ? "s-rep" : "s-rep-ant") : CLS_AG[st]}" title="${esc(tit)}">${rpI ? (novo ? "🔁" + ICO_VAL[stVal(rpI)] + " " + esc(r.site) : esc(r.site) + " → " + dd(rpI.nova_data)) + (novo ? `<small class="rep-por">por ${esc(nomeCurto(rpI.por))}</small>` : "") : esc(r.site)}</div>` +
           (st === "Atrasado" && !r._replan && u.mes ? btRep(u) : ""); }).join("");
       h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
@@ -733,8 +745,9 @@
     m.innerHTML = `<form class="modal-caixa" id="form-rep">
       <h2>Replanejar <b>${esc(u.site)}</b></h2>
       <p class="nota">Planejado: ${u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", ")} · ${esc(u.tecnico)}${u.equip_cad ? ` · ${u.equip_fin || 0}/${u.equip_cad} equip.` : ""}${u.equip_faltando ? `<br>Falta: ${esc(u.equip_faltando)}` : ""}</p>
+      ${rp ? `<p class="val-rep val-${stVal(rp)}">${ICO_VAL[stVal(rp)]} ${esc(textoVal(rp))}<br><small>Ao salvar uma alteração, volta para "Aguardando validação".</small></p>` : `<p class="nota">Depois de salvo, o replanejamento fica <b>⏳ Aguardando validação</b> (Damares, Jean ou Lívia).</p>`}
       <label class="campo">Nova data<input type="date" id="rep-data" required value="${rp ? rp.nova_data : ""}" min="${hojeIso()}"></label>
-      <label class="campo">Técnico que vai<input id="rep-tec" list="rep-tecs" required value="${esc(rp ? rp.tecnico : u.tecnico)}"><datalist id="rep-tecs">${tecs.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
+      <label class="campo">Técnico que vai<input id="rep-tec" list="rep-tecs" required placeholder="Escolha ou digite o técnico" value="${esc(rp ? rp.tecnico : "")}"><datalist id="rep-tecs">${tecs.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
       <label class="campo">Observação<input id="rep-obs" value="${esc(rp ? rp.obs : "")}" placeholder="ex.: falta condensadora, acesso liberado dia 26"></label>
       <div class="botoes"><button class="bt bt-rep-sal" type="submit">💾 Salvar</button>${rp ? `<button class="bt" type="button" id="rep-desfaz">Desfazer replanejamento</button>` : ""}<button class="bt" type="button" id="rep-cancela">Cancelar</button></div>
       <div class="msg" id="rep-msg"></div></form>`;
@@ -752,7 +765,55 @@
     if (rp) $("#rep-desfaz").onclick = () => enviar("");
     $("#form-rep").onsubmit = ev => { ev.preventDefault(); const d = $("#rep-data").value; if (!d) return; enviar(d); };
   }
+  const nomeCurto = n => { const p = String(n || "").trim().split(/\s+/).filter(Boolean); return p.length ? p[0] + (p.length > 1 ? " " + p[p.length - 1] : "") : "—"; };
   const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "—";
+
+  // ---------- NOVO (24/12/2026): janela Validar replanejamentos (só Damares, Jean e Lívia) ----------
+  //   Mostra todos os replanejamentos: quem validou confere (ex.: e-mail para a Claro) e clica Validar ou Recusar.
+  function abrirValidacao() {
+    if (!PODE_VALIDAR) return;
+    let m = $("#modal-val");
+    if (!m) { m = document.createElement("div"); m.id = "modal-val"; m.className = "modal-rep"; document.body.appendChild(m); }
+    const ordemV = { Pendente: 0, Recusado: 1, Validado: 2 };
+    let filtro = "Pendente";
+    const fecha = () => { m.hidden = true; };
+    const montar = () => {
+      const lista = REPLAN.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")))
+        .filter(x => !filtro || stVal(x) === filtro)
+        .sort((a, b) => ordemV[stVal(a)] - ordemV[stVal(b)] || String(a.nova_data).localeCompare(String(b.nova_data)) || String(a.site).localeCompare(String(b.site)));
+      const conta = st => REPLAN.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.nova_data || "")) && stVal(x) === st).length;
+      m.innerHTML = `<div class="modal-caixa modal-larga">
+        <div class="linha-titulo"><h2>🛂 Validar replanejamentos</h2><button class="bt bt-mini" type="button" id="val-fecha">Fechar</button></div>
+        <p class="nota">Confira se a Claro foi avisada da reprogramação (ex.: e-mail) e clique em <b>Validar</b>. Para <b>Recusar</b>, escreva o motivo.</p>
+        <div class="val-filtros">${["Pendente", "Validado", "Recusado", ""].map(f => `<button type="button" class="bt bt-mini${f === filtro ? " ativo" : ""}" data-f="${f}">${f ? ICO_VAL[f] + " " + ROT_VREP[f] + " (" + conta(f) + ")" : "Todos"}</button>`).join("")}</div>
+        ${lista.length ? `<div class="val-lista">${lista.map((x, i) => `<div class="val-card val-${stVal(x)}">
+          <div class="val-top"><b>${esc(x.site)}</b> <small>${esc(x.ciclo || "")}</small><span class="val-st">${ICO_VAL[stVal(x)]} ${esc(ROT_VREP[stVal(x)])}</span></div>
+          <div>📅 ${dataBr(x.data_original) || "—"} → <b>${dataBr(x.nova_data)}</b> · 👷 <b>${esc(x.tecnico || "—")}</b></div>
+          ${x.obs ? `<div class="nota">Obs.: ${esc(x.obs)}</div>` : ""}
+          <div class="nota">Replanejado por ${esc(x.por || "—")}${x.em ? " em " + dataBr(String(x.em).slice(0, 10)) : ""}</div>
+          ${stVal(x) !== "Pendente" ? `<div class="nota">${esc(textoVal(x))}</div>` : ""}
+          <div class="val-acoes"><input class="val-obs" data-i="${i}" placeholder="Observação (ex.: e-mail para a Claro enviado 23/12)" value="${esc(stVal(x) === "Pendente" ? "" : x.obs_validacao || "")}">
+            <button type="button" class="bt bt-ok" data-i="${i}" data-d="Validado">✅ Validar</button>
+            <button type="button" class="bt bt-nao" data-i="${i}" data-d="Recusado">❌ Recusar</button>
+            ${stVal(x) !== "Pendente" ? `<button type="button" class="bt bt-mini" data-i="${i}" data-d="Pendente">Voltar p/ pendente</button>` : ""}</div>
+          <div class="msg" id="val-msg-${i}"></div></div>`).join("")}</div>` : `<p class="nota">Nenhum replanejamento ${filtro ? ROT_VREP[filtro].toLowerCase() : ""}.</p>`}
+      </div>`;
+      $("#val-fecha").onclick = fecha;
+      m.querySelectorAll(".val-filtros button").forEach(b => { b.onclick = () => { filtro = b.dataset.f; montar(); }; });
+      m.querySelectorAll("button[data-d]").forEach(b => {
+        b.onclick = async () => {
+          const x = lista[+b.dataset.i], obs = m.querySelector(`.val-obs[data-i="${b.dataset.i}"]`).value.trim(), msg = $("#val-msg-" + b.dataset.i);
+          if (b.dataset.d === "Recusado" && !obs) { msg.textContent = "Escreva o motivo da recusa na observação."; msg.className = "msg erro"; return; }
+          b.disabled = true; msg.textContent = "Salvando…"; msg.className = "msg";
+          try { await api("validar_replan", { mes: x.mes, ciclo: x.ciclo, site: x.site, decisao: b.dataset.d, obs }); montar(); desenhar(); }
+          catch (e) { b.disabled = false; msg.textContent = e.message; msg.className = "msg erro"; }
+        };
+      });
+    };
+    montar();
+    m.hidden = false;
+    m.onclick = ev => { if (ev.target === m) fecha(); };
+  }
 
   // ---------------------------------------------------------------- lista
   const COLS = {
