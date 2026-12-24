@@ -6,7 +6,7 @@
 <title>Claro Arcon - RJ/ES</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="estilo.css?v=11">
+<link rel="stylesheet" href="estilo.css?v=13">
 </head>
 <body>
 <div id="carregando" class="carregando" hidden><div class="roda"></div></div>
@@ -38,6 +38,7 @@
       <button class="aba on" data-tela="painel">📊 Painel</button>
       <button class="aba" data-tela="agenda">📅 Agenda</button>
       <button class="aba" data-tela="lista">📋 Lista</button>
+      <button class="aba" data-tela="faturamento" hidden>💰 Faturamento</button>
       <button class="aba so-admin" data-tela="base">⬆️ Subir base</button>
       <button class="aba so-admin" data-tela="usuarios">👥 Usuários</button>
     </nav>
@@ -71,6 +72,14 @@
         <div class="cartao"><h2>Sites parciais — data programada</h2><p class="nota" id="nota-parc"></p><div class="tabela-rolagem"><table class="tab" id="tab-parc"></table></div></div>
       </div>
       <div class="cartao"><h2>Equipamentos por dia (última execução)</h2><p class="nota">Cada site entra uma vez, no dia da última execução (100% = data de conclusão; senão, a última data planejada): verde = equipamentos executados, cinza = os que faltam. Passe o mouse para ver os sites; clique para abrir a agenda do dia.</p><div class="graf-acum"><canvas id="graf-dia"></canvas></div></div>
+    </section>
+
+    <!-- FATURAMENTO (NOVO 24/12/2026) — só quem tem permissão em Usuários -->
+    <section data-tela="faturamento" class="tela" hidden>
+      <div class="kpis" id="fat-kpis"></div>
+      <div class="cartao"><h2>Por UF</h2><div class="tabela-rolagem"><table class="tab" id="fat-uf"></table></div></div>
+      <div class="cartao"><div class="linha-titulo"><h2>Por site</h2><button class="bt bt-mini" id="bt-fat-xlsx" type="button">⬇️ Baixar Excel</button></div>
+        <p class="nota" id="fat-nota"></p><div class="tabela-rolagem"><table class="tab" id="fat-site"></table></div></div>
     </section>
 
     <!-- AGENDA -->
@@ -122,6 +131,9 @@
             <label class="chk"><input type="checkbox" value="bases"> Subir bases</label>
             <label class="chk"><input type="checkbox" value="usuarios"> Criar / alterar usuários</label>
           </fieldset>
+          <fieldset class="campo"><legend>Acessos</legend>
+            <label class="chk"><input type="checkbox" id="u-fat"> 💰 Pode ver Faturamento (valores R$)</label>
+          </fieldset>
           <div class="botoes"><button class="bt bt-pri" type="submit">Salvar</button><button class="bt" type="reset">Limpar</button></div>
           <div id="msg-usu" class="msg"></div>
         </form>
@@ -134,6 +146,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="config.js?v=1"></script>
-<script src="app.js?v=39"></script>
+<script src="app.js?v=42"></script>
 </body>
 </html>
