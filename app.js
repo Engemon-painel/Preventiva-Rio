@@ -295,6 +295,9 @@
         status: (rs.find(r => r.status) || {}).status || ""
       });
       u.sit = situacao(u);
+      // ALTERADO (28/12/2026): REGRA D-1 em todo o painel — concluído HOJE ainda não conta como 100%
+      //   (entra amanhã). Até lá fica Atrasada (se a última data já passou) ou Em andamento.
+      if (u.sit === "Finalizada" && dataExec(u) > addDia(hojeIso(), -1)) { u.sit = (u.ultData || u.data) < hojeIso() ? "Atrasada" : "Em andamento"; u.d1Hoje = true; }
       return u;
     });
   }
