@@ -153,7 +153,7 @@
       F.mes = meses.indexOf(atual) >= 0 ? atual : (meses[0] || "");
     }
     elM.value = F.mes;
-    // FOLHA (15 a 14): sites que chegaram a 100% dentro da folha, pela data de conclusão
+    // FOLHA (16 a 15): sites que chegaram a 100% dentro da folha, pela data de conclusão
     const fols = Array.from(new Set(sitesFinalizados().map(x => folhaDe(x.dt)).concat(PREV.map(r => folhaDe(r.data))).filter(Boolean))).sort().reverse();
     // abre na folha atual (a de ontem); se ela ainda não tem nada, na folha mais recente que não é futura
     if (!FOLHA_AUTO && fols.length) {
@@ -164,7 +164,7 @@
     $("#f-folha").innerHTML = `<option value="">Todas (usa o Mês)</option>` + fols.map(f => `<option value="${f}">${esc(folhaRot(f))}</option>`).join("");
     $("#f-folha").value = F.folha;
     elM.disabled = !!F.folha; $("#f-ciclo").disabled = !!F.folha;
-    // com folha escolhida, o Mês mostra o mês da folha (a que termina no dia 14): 15/12 a 14/01 = Janeiro
+    // com folha escolhida, o Mês mostra o mês da folha (a que termina no dia 15): 16/12 a 15/01 = Janeiro
     if (F.folha) { elM.innerHTML = `<option value="">${esc(mesRot(folhaMes(F.folha)))}</option>`; elM.value = ""; }
     const doMes = PREV.filter(r => r.mes === F.mes);
     const uniq = k => Array.from(new Set(doMes.map(r => r[k]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR"));
@@ -178,7 +178,7 @@
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
     const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
-    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: mostra os sites do ciclo ${cicloDaFolha(F.folha)} (coluna CICLO da base: a ida que termina depois do dia 15 já é do ciclo novo). Realizado = sites 100%, no dia da conclusão. Mês e Ciclo ficam travados.`; return; }
+    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: sites do ciclo ${cicloDaFolha(F.folha)} (a ida que termina depois do dia 15 já é do ciclo novo). Realizado = sites 100%, no dia da conclusão.`; return; }
     $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
       (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
   }
@@ -191,25 +191,25 @@
     F.busca = ""; $("#f-busca").value = ""; F.folha = ""; DIA_SEL = ""; montarFiltros(); desenhar();
   });
 
-  // folha que começa no dia 15: "2026-12-15" = 15/12/2026 a 14/01/2027
+  // ALTERADO (28/12/2026): folha de 16 a 15 — "2026-12-16" = 16/12/2026 a 15/01/2027 (igual ao ciclo)
   function folhaDe(iso) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(iso || "")) return "";
     let y = +iso.slice(0, 4), m = +iso.slice(5, 7);
-    if (+iso.slice(8, 10) < 15) { m--; if (!m) { m = 12; y--; } }
-    return y + "-" + String(m).padStart(2, "0") + "-15";
+    if (+iso.slice(8, 10) < 16) { m--; if (!m) { m = 12; y--; } }
+    return y + "-" + String(m).padStart(2, "0") + "-16";
   }
   const normCiclo = c => semAc(c).toUpperCase().replace(/\s+/g, " ").trim();
-  // ciclo da folha: folha 15/12 a 14/01 = ciclo 16-DEZ À 15-JAN
+  // ciclo da folha: folha 16/12 a 15/01 = ciclo 16-DEZ À 15-JAN
   function cicloDaFolha(f) { const m = +f.slice(5, 7); return "16-" + SIG[m - 1] + " À 15-" + SIG[m % 12]; }
-  // mês da folha = mês em que ela termina (15/12 a 14/01 = Janeiro)
+  // mês da folha = mês em que ela termina (16/12 a 15/01 = Janeiro)
   function folhaMes(f) { let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; } return y + "-" + String(m).padStart(2, "0"); }
   function folhaRot(f) {
     const fm = folhaMes(f);
-    return `${mesRot(fm)} · 15/${f.slice(5, 7)}/${f.slice(0, 4)} a 14/${fm.slice(5, 7)}/${fm.slice(0, 4)}`;
+    return `${mesRot(fm)} · 16/${f.slice(5, 7)}/${f.slice(0, 4)} a 15/${fm.slice(5, 7)}/${fm.slice(0, 4)}`;
   }
   function janelaFolha(f) {
     let y = +f.slice(0, 4), m = +f.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
-    return { ini: f, fim: addDia(y + "-" + String(m).padStart(2, "0") + "-15", -1) };
+    return { ini: f, fim: y + "-" + String(m).padStart(2, "0") + "-15" };
   }
   // sites da folha: planejados na folha (1º dia) OU que chegaram a 100% na folha (mesmo começando antes)
   function sitesDaFolha(f) {
