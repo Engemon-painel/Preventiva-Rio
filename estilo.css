@@ -221,3 +221,28 @@ fieldset.campo legend{margin-bottom:4px}
 .s-rep-ant{background:#dbeafe;color:#1d4ed8;border:1px dashed #2563eb}
 .legenda .s-rep{display:inline-block}
 .cal-it .rep-por{display:block;font-size:10px;font-weight:500;opacity:.9;overflow:hidden;text-overflow:ellipsis}
+
+/* NOVO (24/12/2026): editar técnico que vai */
+.cal-it.com-edit{position:relative;padding-right:20px}
+.bt-edit{border:0;background:#fff;border-radius:4px;cursor:pointer;font-size:10px;line-height:1;padding:2px 3px;position:absolute;right:2px;top:2px;box-shadow:0 0 0 1px #cbd5e1}
+.bt-edit:hover{background:#e0e7ff}
+.bt-edit.bt-edit-tab{position:static;font-size:12px;padding:3px 8px}
+
+/* NOVO (24/12/2026): faturamento */
+.tag.fat{background:#fef3c7;color:#92400e}
+#fat-site td.num,#fat-uf td.num{text-align:right;white-space:nowrap}
+#fat-site th.ord{cursor:pointer;white-space:nowrap}
+#fat-site tr.total td,#fat-uf tr.total td{font-weight:700;background:#f1f5f9}
+#fat-kpis .k-val{font-size:24px}
+#fat-kpis .k-pct{font-size:16px;font-weight:700;padding:2px 8px;border-radius:999px;background:#f1f5f9;vertical-align:middle;margin-left:4px}
+#fat-kpis .fin .k-pct{background:#dcfce7;color:#166534}
+#fat-kpis .atr .k-pct{background:#fee2e2;color:#991b1b}
+/* ALTERADO (28/12/2026): números e nomes mais fortes na agenda */
+.cal-num{font-size:15px;color:#0f172a}
+.cal-num small{color:#0f172a;font-size:12px;font-weight:800;background:#e2e8f0;border-radius:999px;padding:1px 7px}
+.cal-it{font-size:12px;font-weight:700}
+.cal-mais{color:#334155;font-size:12px}
+.s-fazer{color:#0f172a} .s-fin{color:#14532d} .s-and{color:#1e3a8a} .s-atr{color:#7f1d1d}
+.s-cong{color:#475569;text-decoration-color:#64748b}
+.s-rep-ant{color:#1e3a8a}
+.cal-it .rep-por{font-weight:700;opacity:1}
