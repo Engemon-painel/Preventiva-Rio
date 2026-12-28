@@ -269,7 +269,9 @@
   const kSite = s => semAc(s).toUpperCase().replace(/[\s-]/g, "");
   // NOVO (24/12/2026): uma "ida ao site" = site + CICLO. A base nova traz o mesmo site em 2 ciclos
   //   (ex.: RJOGS 16/11 = 16-NOV À 15-DEZ e 14 a 16/12 = 16-DEZ À 15-JAN) — cada ciclo conta separado.
-  const chaveU = r => (kSite(r.site) || "?") + "|" + String(r.ciclo || "");
+  // ALTERADO (28/12/2026): ida = site + ciclo + BLOCO de datas (datas com até 5 dias de intervalo = mesma ida,
+  //   igual à consulta do Excel). Ex.: VTA JM 15–18/12 (atrasada) e 10/01 (replanejada no planejamento) = 2 idas.
+  const chaveU = r => r._ida || ((kSite(r.site) || "?") + "|" + String(r.ciclo || ""));
   // NOVO (24/12/2026): com FOLHA escolhida, TODO o painel conta 1 por SITE:
   //   o site é Finalizado se alguma ida dele chegou a 100% dentro da folha (pela Data conclusão);
   //   senão vale a ida mais recente. Sem folha, conta por ida (site + ciclo), como antes.
@@ -282,13 +284,26 @@
     return Object.keys(g).map(k => {
       const us = g[k];
       const fin = us.filter(u => u.sit === "Finalizada" && dataExec(u) >= j.ini && dataExec(u) <= j.fim).sort((a, b) => dataExec(b).localeCompare(dataExec(a)));
-      const rep = fin[0] || us.slice().sort((a, b) => String(b.ultData).localeCompare(String(a.ultData)))[0];
+      // sem 100% na folha: se alguma ida já passou da data e não fechou, o site está ATRASADO
+      const atr = us.filter(u => u.sit === "Atrasada").sort((a, b) => String(a.ultData).localeCompare(String(b.ultData)));
+      const rep = fin[0] || atr[0] || us.slice().sort((a, b) => String(b.ultData).localeCompare(String(a.ultData)))[0];
       return Object.assign({}, rep, { linhas: us.reduce((t, u) => t.concat(u.linhas), []).sort((a, b) => String(a.data).localeCompare(String(b.data))) });
     });
   }
   function porIda(rows) {
-    const g = {};
-    rows.forEach(r => { const k = chaveU(r); (g[k] = g[k] || []).push(r); });
+    const g0 = {}, g = {};
+    rows.forEach(r => { const k = (kSite(r.site) || "?") + "|" + String(r.ciclo || ""); (g0[k] = g0[k] || []).push(r); });
+    Object.keys(g0).forEach(k => {
+      const rs = g0[k].slice().sort((a, b) => String(a.data).localeCompare(String(b.data)));
+      let ini = "", ant = "";
+      rs.forEach(r => {
+        const d = /^\d{4}-\d{2}-\d{2}$/.test(r.data) ? r.data : "";
+        if (d && (!ant || addDia(ant, 5) < d)) ini = d;
+        if (d) ant = d;
+        r._ida = k + "|" + (ini || "?");
+        (g[r._ida] = g[r._ida] || []).push(r);
+      });
+    });
     return Object.keys(g).map(k => {
       const rs = g[k].slice().sort((a, b) => String(a.data).localeCompare(String(b.data)));
       const comData = rs.filter(r => r.data);
@@ -661,7 +676,9 @@
   // situação do SITE na agenda
   function sitAgenda(u, hoje) {
     if (u.sit === "Finalizada") return "Finalizado";
-    const rp = replanDe(u.mes, u.site, u.ciclo), ult = rp ? rp.nova_data : u.ultData;
+    let rp = replanDe(u.mes, u.site, u.ciclo);
+    if (rp && rp.data_original && u.linhas && !u.linhas.some(l => l.data === rp.data_original)) rp = null;   // é da outra ida
+    const ult = rp ? rp.nova_data : u.ultData;
     if (ult && ult < hoje) return "Atrasado";
     if (u.sit === "Parcial" || u.sit === "Em andamento" || +u.equip_fin > 0) return "Em andamento";
     return "A fazer";
@@ -674,8 +691,10 @@
     $("#agenda-titulo").textContent = "Agenda — Folha " + folhaRot(FA);
     const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
     const sites = {};
-    porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); if (ehTroca(u.rp)) { u.troca = u.rp; u.rp = null; } sites[chaveV(u) + (F.folha ? "" : "|" + u.mes)] = u; });
-    const uDe = r => sites[chaveV(r) + (F.folha ? "" : "|" + r.mes)] || { ag: "A fazer", ultData: r.data };
+    porIda(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo);
+      if (u.rp && u.rp.data_original && !u.linhas.some(l => l.data === u.rp.data_original)) u.rp = null;   // replanejamento é da OUTRA ida do site
+      if (ehTroca(u.rp)) { u.troca = u.rp; u.rp = null; } sites[chaveU(u) + (F.folha ? "" : "|" + u.mes)] = u; });
+    const uDe = r => sites[chaveU(r) + (F.folha ? "" : "|" + r.mes)] || { ag: "A fazer", ultData: r.data };
     // situação de cada item (linha planejada) no dia
     const sitItem = r => {
       const u = uDe(r);
@@ -764,7 +783,9 @@
   // ---------- janela Replanejar (nova data + técnico) ----------
   function abrirReplan(chave) {
     const p = chave.split("|"), mes = p[0], ciclo = p[1], site = p.slice(2).join("|");
-    const u = porIda(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site) && String(r.ciclo || "") === ciclo))[0];
+    // com 2 idas no mesmo ciclo: a atrasada primeiro; senão a última que não está finalizada
+    const idas = porIda(PREV.filter(r => r.mes === mes && kSite(r.site) === kSite(site) && String(r.ciclo || "") === ciclo));
+    const u = idas.find(x => x.sit === "Atrasada") || idas.filter(x => x.sit !== "Finalizada").pop() || idas[idas.length - 1];
     if (!u) return;
     const rp = replanDe(mes, site, ciclo), editar = u.sit !== "Finalizada" && u.ultData >= hojeIso() && (!rp || ehTroca(rp)), tecs = Array.from(new Set(PREV.map(r => r.tecnico).filter(Boolean))).sort();
     let m = $("#modal-rep");
@@ -847,7 +868,7 @@
   //   Só aparece para quem tem "💰 Pode ver Faturamento" marcado em Usuários (o valor nem chega para os outros).
   const podeFat = () => !!EU && !!EU.faturamento;
   const brl = v => (+v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  let ORD_FAT = { col: "sit", dir: 1 };
+  let ORD_FAT = { col: "sit", dir: 1 }, FILT_FAT = "";
   function desenharFaturamento() {
     const us = porSite(filtradas()).map(u => {
       const v = u.valor === "" || u.valor == null ? null : +String(u.valor).replace(",", ".");
@@ -873,19 +894,27 @@
     const ordSit = { "Finalizada": 0, "Parcial": 1, "Em andamento": 2, "Atrasada": 3, "A fazer": 4 };
     const val = { site: u => u.site, uf: u => u.uf, sit: u => ordSit[u.sit] ?? 9, conc: u => dataExec(u), v: u => u._v || 0, fat: u => u._fat, pend: u => u._pend };
     const o = ORD_FAT, f = val[o.col] || val.sit;
-    us.sort((a, b) => { const x = f(a), y = f(b); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * o.dir || String(a.site).localeCompare(String(b.site)); });
+    // NOVO (28/12/2026): filtro da tabela Por site — não localizados na Planta / com valor
+    const sel = $("#fat-filtro");
+    if (sel) {
+      sel.innerHTML = [["", "Todos os sites (" + us.length + ")"], ["sem", "🔍 Não localizados na Planta (" + semV.length + ")"], ["com", "Com valor na Planta (" + (us.length - semV.length) + ")"]]
+        .map(([v, t]) => `<option value="${v}"${v === FILT_FAT ? " selected" : ""}>${t}</option>`).join("");
+      sel.onchange = () => { FILT_FAT = sel.value; desenharFaturamento(); };
+    }
+    const usT = FILT_FAT === "sem" ? us.filter(u => u._v == null) : FILT_FAT === "com" ? us.filter(u => u._v != null) : us;
+    usT.sort((a, b) => { const x = f(a), y = f(b); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * o.dir || String(a.site).localeCompare(String(b.site)); });
     const th = (c, t) => `<th data-col="${c}" class="ord">${t}${o.col === c ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`;
     $("#fat-site").innerHTML = `<thead><tr>${th("site", "Site")}${th("uf", "UF")}<th>Ciclo</th><th>Datas planejadas</th>${th("sit", "Situação")}<th>Equip.</th>${th("conc", "Conclusão")}<th>Folha</th>${th("v", "Total Esperado")}${th("fat", "Para medição")}${th("pend", "Pendente")}</tr></thead><tbody>` +
-      us.map(u => `<tr><td><b>${esc(u.site)}</b></td><td>${esc(u.uf)}</td><td><small>${esc(u.ciclo || "")}</small></td><td><small>${u.linhas.map(r => dataBr(r.data).slice(0, 5)).filter(Boolean).join(", ")}</small></td>` +
+      usT.map(u => `<tr><td><b>${esc(u.site)}</b></td><td>${esc(u.uf)}</td><td><small>${esc(u.ciclo || "")}</small></td><td><small>${u.linhas.map(r => dataBr(r.data).slice(0, 5)).filter(Boolean).join(", ")}</small></td>` +
         `<td>${pillSit(u.sit)}</td><td>${u.equip_cad ? (u.equip_fin || 0) + "/" + u.equip_cad : "—"}</td><td>${u.sit === "Finalizada" ? dataBr(dataExec(u)) : ""}</td><td>${esc(u._folha)}</td>` +
         `<td class="num">${u._v == null ? `<span class="tag alerta">sem valor na Planta</span>` : brl(u._v)}</td><td class="num"><b>${u._fat ? brl(u._fat) : ""}</b></td><td class="num">${u._pend ? brl(u._pend) : ""}</td></tr>`).join("") +
-      `<tr class="total"><td colspan="8">Total (${us.length} sites · ${nFin} para medição)</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td class="num">${brl(pend)}</td></tr></tbody>`;
+      `<tr class="total"><td colspan="8">Total (${usT.length} sites · ${usT.filter(u => u._fat).length} para medição)</td><td class="num">${brl(soma(usT, "_v"))}</td><td class="num">${brl(soma(usT, "_fat"))}</td><td class="num">${brl(soma(usT, "_pend"))}</td></tr></tbody>`;
     $$("#fat-site th.ord").forEach(t => t.addEventListener("click", () => { const c = t.dataset.col; ORD_FAT = { col: c, dir: ORD_FAT.col === c ? -ORD_FAT.dir : (c === "v" || c === "fat" || c === "pend" ? -1 : 1) }; desenharFaturamento(); }));
     $("#fat-nota").textContent = (F.folha ? "Folha " + folhaRot(F.folha) + ": um site conta 1 vez; para medição = 100% com conclusão dentro da folha." : "Período: " + mesRot(F.mes) + ".") +
       " Valor = soma do Total Esperado da aba Planta. Parcial não entra na medição." + (semV.length ? " Sem valor na Planta: " + semV.map(u => u.site).join(", ") + "." : "");
     $("#bt-fat-xlsx").onclick = () => {
       if (!window.XLSX || !XLSX.utils) return;
-      const dados = us.map(u => ({ Site: u.site, UF: u.uf, Ciclo: u.ciclo || "", "Datas planejadas": u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", "), "Situação": u.sit,
+      const dados = usT.map(u => ({ Site: u.site, UF: u.uf, Ciclo: u.ciclo || "", "Datas planejadas": u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", "), "Situação": u.sit,
         "Equip. feitos": +u.equip_fin || 0, "Equip. inventário": +u.equip_cad || 0, "Conclusão": u.sit === "Finalizada" ? dataBr(dataExec(u)) : "", Folha: u._folha,
         "Total Esperado": u._v, "Para medição": u._fat, Pendente: u._pend }));
       const wb = XLSX.utils.book_new(), ws = XLSX.utils.json_to_sheet(dados);
