@@ -237,11 +237,21 @@
     let naFolha = null;
     // ALTERADO (24/12/2026): a FOLHA mostra os sites do CICLO dela, igual à base (folha Janeiro = ciclo 16-DEZ À 15-JAN)
     const cf = F.folha ? normCiclo(cicloDaFolha(F.folha)) : "";
-    return PREV.filter(r => (cf ? normCiclo(r.ciclo) === cf : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
+    const lista = PREV.filter(r => (cf ? normCiclo(r.ciclo) === cf : r.mes === F.mes && (!F.ciclo || r.ciclo === F.ciclo)) &&
       (!F.tec || r.tecnico === F.tec) && (!F.site || r.site === F.site) && (!F.uf || r.uf === F.uf) &&
       (!F.sit || (F.sit === "Pendente (não finalizada)" ? r.sit !== "Finalizada" : r.sit === F.sit)) &&
       (!F.val || (F.val === "(sem validação)" ? !r.validacao : r.validacao === F.val)) &&
       (!b || semAc([r.site, r.tecnico, r.equipamento, r.executor, r.uf, r.pop, r.justificativas, r.acao_tecnico].join(" ")).indexOf(b) >= 0));
+    if (!cf) return lista;
+    // NOVO (28/12/2026): a mesma linha (site + data + ciclo) pode estar na base de Dezembro E na de Janeiro.
+    //   Na folha fica só a da base enviada por último (não duplica na agenda, cards e tabelas).
+    const mais = {};
+    lista.forEach(r => {
+      const k = kSite(r.site) + "|" + r.data + "|" + normCiclo(r.ciclo), o = mais[k];
+      if (!o || String(r.enviado_em || "") > String(o.enviado_em || "") || (String(r.enviado_em || "") === String(o.enviado_em || "") && r.mes > o.mes)) mais[k] = r;
+    });
+    const usados = new Set(Object.values(mais));
+    return lista.filter(r => usados.has(r));
   }
 
   // ---------------------------------------------------------------- desenho
@@ -659,7 +669,9 @@
   function desenharAgenda() {
     const rows = filtradas();
     // ALTERADO (28/12/2026): com folha, a agenda mostra a folha inteira (16/12 a 15/01), não só um mês
-    $("#agenda-titulo").textContent = F.folha ? "Agenda — Folha " + folhaRot(F.folha) : "Agenda — " + mesRot(F.mes);
+    // ALTERADO (28/12/2026): a agenda é SEMPRE de 16 a 15 (sem folha escolhida: a folha que termina no mês escolhido)
+    const FA = F.folha || folhaDe(F.mes + "-15");
+    $("#agenda-titulo").textContent = "Agenda — Folha " + folhaRot(FA);
     const hoje = hojeIso(), dd = d => d.slice(8, 10) + "/" + d.slice(5, 7);
     const sites = {};
     porSite(rows).forEach(u => { u.ag = sitAgenda(u, hoje); u.rp = replanDe(u.mes, u.site, u.ciclo); if (ehTroca(u.rp)) { u.troca = u.rp; u.rp = null; } sites[chaveV(u) + (F.folha ? "" : "|" + u.mes)] = u; });
@@ -688,7 +700,7 @@
       const nd = u.rp.nova_data, r = Object.assign({}, u.linhas[u.linhas.length - 1], { data: nd, tecnico: u.rp.tecnico || u.tecnico, _replan: u.rp });
       (porDia[nd] = porDia[nd] || []).push(r);
     });
-    const dias = F.folha ? (() => { const j = janelaFolha(F.folha), l = []; for (let d = j.ini; d <= j.fim && l.length < 40; d = addDia(d, 1)) l.push(d); return l; })() : diasDoMes(F.mes);
+    const dias = FA ? (() => { const j = janelaFolha(FA), l = []; for (let d = j.ini; d <= j.fim && l.length < 40; d = addDia(d, 1)) l.push(d); return l; })() : diasDoMes(F.mes);
     if (!dias.length) { $("#calendario").innerHTML = `<p class="nota">Nenhuma base.</p>`; $("#dia-detalhe").hidden = true; return; }
     const ini = new Date(dias[0] + "T12:00:00").getDay();
     let h = SEMANA.map(s => `<div class="cal-cab">${s}</div>`).join("");
@@ -720,7 +732,7 @@
           ? `<button class="bt-edit" data-rep="${esc(u.mes + "|" + u.ciclo + "|" + u.site)}" title="Editar: técnico que vai / data">✏️</button>` : "";
         return `<div class="cal-it ${rpI ? (novo ? "s-rep" : "s-rep-ant") : CLS_AG[st]}${edit ? " com-edit" : ""}" title="${esc(tr ? tit + " · técnico que vai: " + tr.tecnico + " (por " + (tr.por || "—") + ")" : tit)}">${edit}${rpI ? (novo ? "🔁" + ICO_VAL[stVal(rpI)] + " " + esc(r.site) : esc(r.site) + " → " + dd(rpI.nova_data)) + (novo ? `<small class="rep-por">por ${esc(nomeCurto(rpI.por))}</small>` : "") : esc(r.site) + (tr ? `<small class="rep-por">👷 ${esc(nomeCurto(tr.tecnico))}</small>` : "")}</div>` +
           (st === "Atrasado" && !r._replan && u.mes ? btRep(u) : ""); }).join("");
-      h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)}${F.folha && (d === dias[0] || d.slice(8) === "01") ? `<em class="cal-mes">${MESES_ROT[+d.slice(5, 7) - 1].slice(0, 3)}</em>` : ""} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
+      h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)}${(d === dias[0] || d.slice(8) === "01") ? `<em class="cal-mes">${MESES_ROT[+d.slice(5, 7) - 1].slice(0, 3)}</em>` : ""} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
     const fora = rows.filter(r => dias.indexOf(r.data) < 0);
     $("#calendario").innerHTML = h;
@@ -742,7 +754,7 @@
     if (fora.length) {
       const cc = contar(fora);
       cf.hidden = false;
-      cf.innerHTML = `<h2>Fora do calendário de ${esc(F.folha ? "16/" + F.folha.slice(5, 7) + " a 15/" + folhaMes(F.folha).slice(5, 7) : mesRot(F.mes))} — ${fora.length} preventiva(s) <small class="nota">(${cc.fin} finalizada(s) · ${fora.length - cc.fin} pendente(s))</small></h2>` +
+      cf.innerHTML = `<h2>Fora do calendário de ${esc("16/" + FA.slice(5, 7) + " a 15/" + folhaMes(FA).slice(5, 7))} — ${fora.length} preventiva(s) <small class="nota">(${cc.fin} finalizada(s) · ${fora.length - cc.fin} pendente(s))</small></h2>` +
         `<p class="nota">Linhas da base com data de outro mês (ex.: pendentes do planejamento anterior que são do mesmo ciclo) ou sem data.</p>` +
         tabelaLinhas(fora.map(r => Object.assign({}, r, { ag: sitItem(r), _u: uDe(r) })), ["data", "site", "uf", "tecnico", "pop", "ag", "execucao", "equip_faltando", "executores", "validacao", "rep"]);
     } else cf.hidden = true;
