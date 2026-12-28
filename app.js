@@ -54,18 +54,17 @@
   // situação da preventiva: Finalizada · Parcial · Em andamento · Atrasada (data já passou) · A fazer
   // Com a coluna Execução (inventário x validação, por site): só é Finalizada quando o site foi 100% executado;
   // Parcial/Divergente = "Parcial". Sem a coluna (ciclo seguinte ou base antiga): usa o Status da validação.
+  // ALTERADO (28/12/2026): passou a ÚLTIMA data planejada e não está 100% = Atrasada (mesmo Parcial ou Em andamento)
   function situacao(r) {
     const ex = semAc(r.execucao);
     if (ex === "100%") return "Finalizada";
-    if (ex.indexOf("parcial") === 0 || ex.indexOf("divergente") === 0) return "Parcial";
     const s = semAc(r.status);
-    if (ex.indexOf("nao executada") === 0) {
-      if (s.indexOf("andamento") >= 0) return "Em andamento";
-      return r.data && r.data < hojeIso() ? "Atrasada" : "A fazer";
-    }
-    if (s.indexOf("finaliz") >= 0 || s.indexOf("conclu") >= 0 || s.indexOf("execut") >= 0) return "Finalizada";
+    if (!ex && (s.indexOf("finaliz") >= 0 || s.indexOf("conclu") >= 0 || s.indexOf("execut") >= 0)) return "Finalizada";
+    const ult = r.ultData || r.data;
+    if (ult && ult < hojeIso()) return "Atrasada";
+    if (ex.indexOf("parcial") === 0 || ex.indexOf("divergente") === 0) return "Parcial";
     if (s.indexOf("andamento") >= 0) return "Em andamento";
-    return r.data && r.data < hojeIso() ? "Atrasada" : "A fazer";
+    return "A fazer";
   }
   const CLS_SIT = { "Finalizada": "s-fin", "Parcial": "s-par", "Em andamento": "s-and", "A fazer": "s-fazer", "Atrasada": "s-atr" };
   const ROT_VAL = { V: "V · Validada", VCR: "VCR · Validada c/ ressalva", NV: "NV · Não validada", "": "Sem validação" };
@@ -374,7 +373,11 @@
     const fins = rows.filter(r => r.sit === "Finalizada").filter(r => { const k = kSite(r.site) + "|" + dataExec(r); if (vistos.has(k)) return false; vistos.add(k); return true; });
     const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
     const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
-    const pendD1 = planRows.filter(r => dPlan(r) && dPlan(r) <= ontem && r.sit !== "Finalizada").length;
+    // ALTERADO (28/12/2026): Pendentes = TUDO que não está 100% (atrasados + os que ainda vão fazer)
+    const pendL = planRows.filter(r => r.sit !== "Finalizada").sort((a, b) => String(dPlan(a)).localeCompare(String(dPlan(b))));
+    const pendD1 = pendL.length;
+    const pendAtr = pendL.filter(r => r.sit === "Atrasada").length, pendFaz = pendD1 - pendAtr;
+    const hojeL = fins.filter(r => !(dataExec(r) && dataExec(r) <= ontem));   // NOVO (28/12/2026): nomes para conferir
     const ader = metaD1 ? realD1 / metaD1 * 100 : 0, entrega = planejado ? realD1 / planejado * 100 : 0;
     const saldo = realD1 - metaD1;
     // com um ciclo escolhido, o eixo vai do 1º ao último dia do ciclo (ex.: 16/11 a 15/12)
@@ -400,9 +403,11 @@
         <div class="k-val" style="color:${cor(ader)}">${p2(ader)}</div>
         <div class="k-sub" style="color:${cor(ader)}">${ader >= 100 ? "▲ meta batida" : ader >= 95 ? "● 2º patamar (≥95%)" : "▼ abaixo de 95%"} · saldo ${(saldo > 0 ? "+" : "") + fmtN(saldo)}</div>
         <div class="k-sub">Meta 100% · 2º patamar 95%</div></div>
-      <div class="kpi atr"><div class="k-rot">⚠️ Pendentes (D-1)</div>
+      <div class="kpi atr"><div class="k-rot">⚠️ Pendentes</div>
         <div class="k-val" style="color:var(--atr)">${fmtN(pendD1)}</div>
-        <div class="k-sub">sites com a última data planejada até ontem e não 100% executados${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div></div>`;
+        <div class="k-sub">sites que não estão 100%: <b style="color:var(--atr)">${fmtN(pendAtr)} atrasado(s)</b> · <b>${fmtN(pendFaz)} ainda vão fazer</b>${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div>
+        ${pendL.length ? `<div class="k-nomes">${pendL.map(r => `<span class="${r.sit === "Atrasada" ? "" : "k-fazer"}" title="${esc(r.sit + " · última data " + dataBr(dPlan(r)) + (r.equip_cad ? " · " + (r.equip_fin || 0) + "/" + r.equip_cad + " equip." : ""))}">${esc(r.site)} <small>${dataBr(dPlan(r)).slice(0, 5)}</small></span>`).join("")}</div>` : ""}
+        ${hojeL.length ? `<div class="k-nomes k-hoje">✅ hoje: ${hojeL.map(r => `<span>${esc(r.site)} <small>${dataBr(dataExec(r)).slice(0, 5)}</small></span>`).join("")}</div>` : ""}</div>`;
 
     const cv = $("#graf-acum");
     if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
@@ -458,10 +463,10 @@
     $("#kpis").innerHTML =
       k("fin", "Sites 100%", c.fin, fmtPct(c.pctSites) + " dos sites · todos os equipamentos", "Finalizada") +
       k("", "Equipamentos", c.eqCad ? c.eqFin + " / " + c.eqCad : "—", c.eqCad ? fmtPct(c.pct) + " do inventário executado" : "base sem a coluna Execução") +
-      k("par", "Parcial", c.par, "faltam equipamentos ou divergentes do inventário", "Parcial") +
+      k("par", "Parcial", c.par, "faltam equipamentos · última data ainda não passou", "Parcial") +
       k("and", "Em andamento", c.and, fmtPct(pct(c.and, c.total)), "Em andamento") +
       k("fazer", "A fazer", c.fazer, "data ainda não chegou", "A fazer") +
-      k("atr", "Atrasadas", c.atr, "data passou e não finalizou", "Atrasada") +
+      k("atr", "Atrasadas", c.atr, "última data passou e não está 100% (inclui parciais)", "Atrasada") +
       k("val", "Validação", (c.V + c.VCR) + " / " + c.NV, `V ${c.V} · VCR ${c.VCR} · <b style="color:var(--erro)">NV ${c.NV}</b>`);
     $$("#kpis .kpi[data-sit]").forEach(el => el.addEventListener("click", () => { F.sit = F.sit === el.dataset.sit ? "" : el.dataset.sit; $("#f-sit").value = F.sit; desenhar(); }));
 
