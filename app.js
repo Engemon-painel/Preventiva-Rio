@@ -295,9 +295,6 @@
         status: (rs.find(r => r.status) || {}).status || ""
       });
       u.sit = situacao(u);
-      // ALTERADO (28/12/2026): REGRA D-1 em todo o painel — concluído HOJE ainda não conta como 100%
-      //   (entra amanhã). Até lá fica Atrasada (se a última data já passou) ou Em andamento.
-      if (u.sit === "Finalizada" && dataExec(u) > addDia(hojeIso(), -1)) { u.sit = (u.ultData || u.data) < hojeIso() ? "Atrasada" : "Em andamento"; u.d1Hoje = true; }
       return u;
     });
   }
@@ -374,7 +371,8 @@
     // mesma conclusão (site + data) em 2 idas/ciclos conta 1 vez só
     const vistos = new Set();
     const fins = rows.filter(r => r.sit === "Finalizada").filter(r => { const k = kSite(r.site) + "|" + dataExec(r); if (vistos.has(k)) return false; vistos.add(k); return true; });
-    const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= ontem).length;
+    // ALTERADO (28/12/2026): o que foi concluído HOJE já conta como executado (meta continua D-1)
+    const realD1 = fins.filter(r => dataExec(r) && dataExec(r) <= hojeIso()).length;
     const realHoje = fins.length - realD1;   // Data Fim hoje (entra amanhã)
     // ALTERADO (28/12/2026): Pendentes = TUDO que não está 100% (atrasados + os que ainda vão fazer)
     const pendL = planRows.filter(r => r.sit !== "Finalizada").sort((a, b) => String(dPlan(a)).localeCompare(String(dPlan(b))));
@@ -419,7 +417,7 @@
     fins.forEach(r => { const d = dataExec(r); if (!d) return; if (d < ini) antes++; else realDia[d] = (realDia[d] || 0) + 1; });
     let ap = 0, ar = antes;
     const plan = [], real = [];
-    dias.forEach(d => { ap += planDia[d] || 0; ar += realDia[d] || 0; plan.push(ap); real.push(d <= ontem ? ar : null); });
+    dias.forEach(d => { ap += planDia[d] || 0; ar += realDia[d] || 0; plan.push(ap); real.push(d <= hojeIso() ? ar : null); });
     const rot = dias.map(d => d.slice(8, 10) + "/" + d.slice(5, 7));
     // rótulos dos valores (a cada 3 dias + o último), sem plugin extra
     const rotulos = {
