@@ -46,7 +46,7 @@
   }
 
   // ---------------------------------------------------------------- estado
-  let EU = null, PREV = [], USUARIOS = [], REPLAN = [], PODE_VALIDAR = false;
+  let EU = null, PREV = [], USUARIOS = [], REPLAN = [], PODE_VALIDAR = false, FORA_CARGA = [];
   const F = { mes: "", folha: "", ciclo: "", tec: "", site: "", uf: "", sit: "", val: "", busca: "" };
   let TELA = "painel", DIA_SEL = "", CICLO_AUTO = null, FOLHA_AUTO = false;
   const ORD = {};   // ordenação de cada tabela { col, dir }
@@ -83,6 +83,11 @@
         o.sit = situacao(o);
         return o;
       });
+      // NOVO (28/12/2026): CARGA = só sites que estão no cronograma E têm equipamento no inventário
+      //   (Quantidade / Tipo de equipamento). Site sem equipamento no inventário não conta em nada.
+      const comInv = new Set(PREV.filter(r => +r.equip_cad > 0).map(r => kSite(r.site)));
+      FORA_CARGA = Array.from(new Set(PREV.filter(r => !comInv.has(kSite(r.site))).map(r => r.site))).sort();
+      PREV = PREV.filter(r => comInv.has(kSite(r.site)));
     }
     if (d.usuarios) USUARIOS = d.usuarios;
     if (d.replan) REPLAN = d.replan;
@@ -177,7 +182,7 @@
     Object.keys(SEL).forEach(k => { $(SEL[k]).value = F[k]; if ($(SEL[k]).value !== F[k]) F[k] = ""; });
     // última base enviada
     const ult = doMes.reduce((a, r) => (String(r.enviado_em) > String(a.enviado_em || "") ? r : a), {});
-    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: sites do ciclo ${cicloDaFolha(F.folha)} (a ida que termina depois do dia 15 já é do ciclo novo). Realizado = sites 100%, no dia da conclusão.`; return; }
+    if (F.folha) { $("#info-base").textContent = `Folha ${folhaRot(F.folha)}: sites do ciclo ${cicloDaFolha(F.folha)} (a ida que termina depois do dia 15 já é do ciclo novo). Realizado = sites 100%, no dia da conclusão.` + (FORA_CARGA.length ? ` · ${FORA_CARGA.length} site(s) sem equipamento no inventário fora da carga.` : ""); $("#info-base").title = FORA_CARGA.length ? "Fora da carga: " + FORA_CARGA.join(", ") : ""; return; }
     $("#info-base").textContent = ult.enviado_em ? `Base de ${mesRot(F.mes)} enviada por ${ult.enviado_por || "?"} em ${new Date(ult.enviado_em).toLocaleString("pt-BR")} · ciclo ${ult.ciclo || "—"}` :
       (PREV.length ? "" : (EU && EU.perfil === "admin" ? "Nenhuma base enviada ainda. Use ⬆️ Subir base." : "Nenhuma base enviada ainda."));
   }
@@ -1029,12 +1034,15 @@
     if (vb) regs.forEach(r => { if (r.valor === undefined || r.valor === "") { const v = vb.mapa[kSiteV(r.site)]; r.valor = v == null ? "" : String(Math.round(v * 100) / 100); } if (r.valor !== "") comValor++; });
     // NOVO (28/12/2026): site que NÃO está na Planta não é da carga — não sobe para o painel
     let fora = [];
-    if (vb) {
-      fora = Array.from(new Set(regs.filter(r => r.valor === "").map(r => r.site))).sort();
-      for (let i = regs.length - 1; i >= 0; i--) if (regs[i].valor === "") regs.splice(i, 1);
+    {   // ALTERADO (28/12/2026): fora da carga = site SEM equipamento no inventário (Quantidade / Tipo de equipamento)
+      const comInv = new Set(regs.filter(r => +String(r.equip_cad || 0).replace(",", ".") > 0).map(r => kSite(r.site)));
+      if (comInv.size) {
+        fora = Array.from(new Set(regs.filter(r => !comInv.has(kSite(r.site))).map(r => r.site))).sort();
+        for (let i = regs.length - 1; i >= 0; i--) if (!comInv.has(kSite(regs[i].site))) regs.splice(i, 1);
+      }
     }
     const faltam = MAPA.map(x => x[0]).filter(k => !(k in idx) && !(k === "valor" && vb));
-    return { regs, faltam, valores: vb ? { aba: vb.aba, comValor, fora } : null };
+    return { regs, faltam, fora, valores: vb ? { aba: vb.aba, comValor: regs.filter(r => r.valor !== "").length } : null };
   }
   const APELIDOS_SITE = { MCECV: "MCEBC" };   // site com nome diferente no planejamento e na Planta
   const kSiteV = s => { const k = String(s || "").toUpperCase().replace(/[\s-]/g, ""); return APELIDOS_SITE[k] || k; };
@@ -1116,8 +1124,8 @@
       (foraMes ? `<br><span class="tag">fora do mês</span>${foraMes} linha(s) com data fora de ${esc(mesRot(mes))} (ex.: pendentes do ciclo) — entram na base e aparecem na Agenda em "Fora do calendário".` : "") +
       (ufsEstranhas.length ? `<br><span class="tag alerta">atenção</span>UF estranha: ${ufsEstranhas.map(u => `"${esc(u)}"`).join(", ")} (vai como está).` : "") +
       (r.faltam.length ? `<br><span class="tag">faltam colunas</span>${r.faltam.join(", ")}` : "") +
-      (r.valores ? `<br>💰 Valores da aba <b>${esc(r.valores.aba)}</b>: ${r.regs.length} linhas com valor` +
-        (r.valores.fora.length ? `<br><span class="tag alerta">fora da carga</span><b>${r.valores.fora.length} site(s) não estão na Planta e NÃO sobem</b>: ${esc(r.valores.fora.join(", "))}` : "") : `<br><span class="tag">sem valores</span>a planilha não tem a aba Planta — o Faturamento fica sem R$.`) +
+      (r.fora.length ? `<br><span class="tag alerta">fora da carga</span><b>${r.fora.length} site(s) sem equipamento no inventário NÃO sobem</b>: ${esc(r.fora.join(", "))}` : "") +
+      (r.valores ? `<br>💰 Valores da aba <b>${esc(r.valores.aba)}</b>: ${r.valores.comValor} de ${r.regs.length} linhas com valor` : `<br><span class="tag">sem valores</span>a planilha não tem a aba Planta — o Faturamento fica sem R$.`) +
       // conferência da coluna Execução (inventário x validação)
       (() => {
         if (r.faltam.indexOf("execucao") >= 0) return `<br><span class="tag alerta">sem coluna Execução</span>a aba não tem a coluna "Execução" — o painel não vai saber quais sites estão 100%.`;
