@@ -405,9 +405,8 @@
         <div class="k-sub">Meta 100% · 2º patamar 95%</div></div>
       <div class="kpi atr"><div class="k-rot">⚠️ Pendentes</div>
         <div class="k-val" style="color:var(--atr)">${fmtN(pendD1)}</div>
-        <div class="k-sub">sites que não estão 100%: <b style="color:var(--atr)">${fmtN(pendAtr)} atrasado(s)</b> · <b>${fmtN(pendFaz)} ainda vão fazer</b>${realHoje ? `<br>+ ${fmtN(realHoje)} finalizada(s) com Data Fim hoje — entram amanhã` : ""}</div>
-        ${pendL.length ? `<div class="k-nomes">${pendL.map(r => `<span class="${r.sit === "Atrasada" ? "" : "k-fazer"}" title="${esc(r.sit + " · última data " + dataBr(dPlan(r)) + (r.equip_cad ? " · " + (r.equip_fin || 0) + "/" + r.equip_cad + " equip." : ""))}">${esc(r.site)} <small>${dataBr(dPlan(r)).slice(0, 5)}</small></span>`).join("")}</div>` : ""}
-        ${hojeL.length ? `<div class="k-nomes k-hoje">✅ hoje: ${hojeL.map(r => `<span>${esc(r.site)} <small>${dataBr(dataExec(r)).slice(0, 5)}</small></span>`).join("")}</div>` : ""}</div>`;
+        <div class="k-sub"><b style="color:var(--atr)">${fmtN(pendAtr)} atrasados</b> · <b>${fmtN(pendFaz)} a fazer</b></div>
+</div>`;
 
     const cv = $("#graf-acum");
     if (!window.Chart) { cv.parentNode.innerHTML = '<p class="nota">Não consegui carregar o gráfico (Chart.js). Atualize a página.</p>'; return; }
