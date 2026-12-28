@@ -246,3 +246,10 @@ fieldset.campo legend{margin-bottom:4px}
 .s-cong{color:#475569;text-decoration-color:#64748b}
 .s-rep-ant{color:#1e3a8a}
 .cal-it .rep-por{font-weight:700;opacity:1}
+/* NOVO (28/12/2026): nomes dos sites no card Pendentes (D-1) */
+.k-nomes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;font-size:11px}
+.k-nomes span{background:#fee2e2;color:#7f1d1d;font-weight:700;border-radius:6px;padding:1px 6px}
+.k-nomes small{font-weight:500;opacity:.8}
+.k-nomes.k-hoje{color:#14532d;font-weight:700;align-items:center}
+.k-nomes.k-hoje span{background:#dcfce7;color:#14532d}
+.k-nomes span.k-fazer{background:#e2e8f0;color:#0f172a}
