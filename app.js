@@ -843,8 +843,8 @@
     const pc = v => tot ? (v / tot * 100).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%" : "—";
     $("#fat-kpis").innerHTML =
       `<div class="kpi"><div class="k-rot">💼 Total Esperado</div><div class="k-val">${brl(tot)}</div><div class="k-sub">${us.length} site(s) · ${esc(per)}${semV.length ? ` · ${semV.length} sem valor na Planta` : ""}</div></div>` +
-      `<div class="kpi fin"><div class="k-rot">✅ Para medição (100%)</div><div class="k-val">${brl(fat)} <span class="k-pct">${pc(fat)}</span></div><div class="k-sub">${nFin} site(s) com todos os equipamentos feitos</div></div>` +
-      `<div class="kpi atr"><div class="k-rot">⏳ Pendente</div><div class="k-val">${brl(pend)} <span class="k-pct">${pc(pend)}</span></div><div class="k-sub">${us.length - nFin} site(s) ainda não 100%</div></div>`;
+      `<div class="kpi fin"><div class="k-rot">✅ Para medição (100%)</div><div class="k-val">${brl(fat)}</div><div class="k-sub"><b>${pc(fat)}</b> do Total Esperado · ${nFin} site(s) 100%</div></div>` +
+      `<div class="kpi atr"><div class="k-rot">⏳ Pendente</div><div class="k-val">${brl(pend)}</div><div class="k-sub"><b>${pc(pend)}</b> do Total Esperado · ${us.length - nFin} site(s) não 100%</div></div>`;
     // por UF
     const ufs = {};
     us.forEach(u => { const k = u.uf || "—"; const o = ufs[k] = ufs[k] || { n: 0, fin: 0, v: 0, fat: 0 }; o.n++; if (u.sit === "Finalizada") o.fin++; o.v += u._v || 0; o.fat += u._fat; });
