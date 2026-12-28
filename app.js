@@ -73,7 +73,7 @@
   const pillVal = v => v ? `<span class="val v-${esc(v)}" title="${esc(ROT_VAL[v] || v)}">${esc(v)}</span>` : "";
 
   function aplicar(d) {
-    if (d.usuario) { EU = d.usuario; }
+    if (d.usuario) { EU = d.usuario; $$('.aba[data-tela="faturamento"]').forEach(b => { b.hidden = !podeFat(); }); }
     if (d.preventivas) {
       PREV = d.preventivas.map(r => {
         const o = Object.assign({}, r);
@@ -754,7 +754,7 @@
     m.innerHTML = `<form class="modal-caixa" id="form-rep">
       <h2>${editar ? "✏️ Editar" : "Replanejar"} <b>${esc(u.site)}</b></h2>
       <p class="nota">Planejado: ${u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", ")} · ${esc(u.tecnico)}${u.equip_cad ? ` · ${u.equip_fin || 0}/${u.equip_cad} equip.` : ""}${u.equip_faltando ? `<br>Falta: ${esc(u.equip_faltando)}` : ""}</p>
-      ${editar ? `<p class="nota">Deixe a <b>mesma data</b> (${dataBr(u.ultData)}) para só trocar o <b>técnico que vai</b> — não precisa validar.<br>Se mudar a data, vira <b>replanejamento</b> (azul) e vai para validação (Damares, Jean ou Lívia).</p>` : rp ? `<p class="val-rep val-${stVal(rp)}">${ICO_VAL[stVal(rp)]} ${esc(textoVal(rp))}<br><small>Ao salvar uma alteração, volta para "Aguardando validação".</small></p>` : `<p class="nota">Depois de salvo, o replanejamento fica <b>⏳ Aguardando validação</b> (Damares, Jean ou Lívia).</p>`}
+      ${editar ? `<p class="nota">Deixe a <b>mesma data</b> (${dataBr(u.ultData)}) para só trocar o <b>técnico que vai</b> — não precisa validar.<br>Se mudar a data, vira <b>replanejamento</b> (azul) e vai para validação (Damares, Jean, Lívia ou Vitor).</p>` : rp ? `<p class="val-rep val-${stVal(rp)}">${ICO_VAL[stVal(rp)]} ${esc(textoVal(rp))}<br><small>Ao salvar uma alteração, volta para "Aguardando validação".</small></p>` : `<p class="nota">Depois de salvo, o replanejamento fica <b>⏳ Aguardando validação</b> (Damares, Jean, Lívia ou Vitor).</p>`}
       <label class="campo">${editar ? "Data" : "Nova data"}<input type="date" id="rep-data" required value="${rp ? rp.nova_data : (editar ? u.ultData : "")}" min="${editar && u.ultData < hojeIso() ? u.ultData : hojeIso()}"></label>
       <label class="campo">Técnico que vai<input id="rep-tec" list="rep-tecs" required placeholder="Escolha ou digite o técnico" value="${esc(rp ? rp.tecnico : "")}"><datalist id="rep-tecs">${tecs.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
       <label class="campo">Observação<input id="rep-obs" value="${esc(rp ? rp.obs : "")}" placeholder="ex.: falta condensadora, acesso liberado dia 26"></label>
@@ -777,7 +777,7 @@
   const nomeCurto = n => { const p = String(n || "").trim().split(/\s+/).filter(Boolean); return p.length ? p[0] + (p.length > 1 ? " " + p[p.length - 1] : "") : "—"; };
   const primeiroNome = n => String(n || "").trim().split(/\s+/)[0] || "—";
 
-  // ---------- NOVO (24/12/2026): janela Validar replanejamentos (só Damares, Jean e Lívia) ----------
+  // ---------- NOVO (24/12/2026): janela Validar replanejamentos (só Damares, Jean, Lívia e Vitor) ----------
   //   Mostra todos os replanejamentos: quem validou confere (ex.: e-mail para a Claro) e clica Validar ou Recusar.
   function abrirValidacao() {
     if (!PODE_VALIDAR) return;
@@ -840,36 +840,36 @@
     const tot = soma(us, "_v"), fat = soma(us, "_fat"), pend = soma(us, "_pend");
     const nFin = us.filter(u => u.sit === "Finalizada").length, semV = us.filter(u => u._v == null);
     const per = F.folha ? "folha " + folhaRot(F.folha) : mesRot(F.mes);
+    const pc = v => tot ? (v / tot * 100).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%" : "—";
     $("#fat-kpis").innerHTML =
-      `<div class="kpi"><div class="k-rot">💼 Valor contratado</div><div class="k-val">${brl(tot)}</div><div class="k-sub">${us.length} site(s) · ${esc(per)}</div></div>` +
-      `<div class="kpi fin"><div class="k-rot">✅ A faturar (100%)</div><div class="k-val">${brl(fat)}</div><div class="k-sub">${nFin} site(s) com todos os equipamentos feitos</div></div>` +
-      `<div class="kpi atr"><div class="k-rot">⏳ Pendente</div><div class="k-val">${brl(pend)}</div><div class="k-sub">${us.length - nFin} site(s) ainda não 100%</div></div>` +
-      `<div class="kpi val"><div class="k-rot">📈 % faturado</div><div class="k-val">${tot ? (fat / tot * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%" : "—"}</div><div class="k-sub">do valor contratado${semV.length ? ` · ${semV.length} sem valor na Planta` : ""}</div></div>`;
+      `<div class="kpi"><div class="k-rot">💼 Total Esperado</div><div class="k-val">${brl(tot)}</div><div class="k-sub">${us.length} site(s) · ${esc(per)}${semV.length ? ` · ${semV.length} sem valor na Planta` : ""}</div></div>` +
+      `<div class="kpi fin"><div class="k-rot">✅ Para medição (100%)</div><div class="k-val">${brl(fat)} <span class="k-pct">${pc(fat)}</span></div><div class="k-sub">${nFin} site(s) com todos os equipamentos feitos</div></div>` +
+      `<div class="kpi atr"><div class="k-rot">⏳ Pendente</div><div class="k-val">${brl(pend)} <span class="k-pct">${pc(pend)}</span></div><div class="k-sub">${us.length - nFin} site(s) ainda não 100%</div></div>`;
     // por UF
     const ufs = {};
     us.forEach(u => { const k = u.uf || "—"; const o = ufs[k] = ufs[k] || { n: 0, fin: 0, v: 0, fat: 0 }; o.n++; if (u.sit === "Finalizada") o.fin++; o.v += u._v || 0; o.fat += u._fat; });
-    $("#fat-uf").innerHTML = `<thead><tr><th>UF</th><th>Sites</th><th>100%</th><th>Valor contratado</th><th>A faturar</th><th>Pendente</th><th>% faturado</th></tr></thead><tbody>` +
-      Object.keys(ufs).sort().map(k => { const o = ufs[k]; return `<tr><td><b>${esc(k)}</b></td><td>${o.n}</td><td>${o.fin}</td><td class="num">${brl(o.v)}</td><td class="num">${brl(o.fat)}</td><td class="num">${brl(o.v - o.fat)}</td><td>${o.v ? (o.fat / o.v * 100).toFixed(1).replace(".", ",") + "%" : "—"}</td></tr>`; }).join("") +
-      `<tr class="total"><td>Total</td><td>${us.length}</td><td>${nFin}</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td class="num">${brl(tot - fat)}</td><td>${tot ? (fat / tot * 100).toFixed(1).replace(".", ",") + "%" : "—"}</td></tr></tbody>`;
+    $("#fat-uf").innerHTML = `<thead><tr><th>UF</th><th>Sites</th><th>100%</th><th>Total Esperado</th><th>Para medição</th><th>% medição</th><th>Pendente</th></tr></thead><tbody>` +
+      Object.keys(ufs).sort().map(k => { const o = ufs[k]; return `<tr><td><b>${esc(k)}</b></td><td>${o.n}</td><td>${o.fin}</td><td class="num">${brl(o.v)}</td><td class="num">${brl(o.fat)}</td><td>${o.v ? (o.fat / o.v * 100).toFixed(1).replace(".", ",") + "%" : "—"}</td><td class="num">${brl(o.v - o.fat)}</td></tr>`; }).join("") +
+      `<tr class="total"><td>Total</td><td>${us.length}</td><td>${nFin}</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td>${tot ? (fat / tot * 100).toFixed(1).replace(".", ",") + "%" : "—"}</td><td class="num">${brl(tot - fat)}</td></tr></tbody>`;
     // por site
     const ordSit = { "Finalizada": 0, "Parcial": 1, "Em andamento": 2, "Atrasada": 3, "A fazer": 4 };
     const val = { site: u => u.site, uf: u => u.uf, sit: u => ordSit[u.sit] ?? 9, conc: u => dataExec(u), v: u => u._v || 0, fat: u => u._fat, pend: u => u._pend };
     const o = ORD_FAT, f = val[o.col] || val.sit;
     us.sort((a, b) => { const x = f(a), y = f(b); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * o.dir || String(a.site).localeCompare(String(b.site)); });
     const th = (c, t) => `<th data-col="${c}" class="ord">${t}${o.col === c ? (o.dir > 0 ? " ▲" : " ▼") : ""}</th>`;
-    $("#fat-site").innerHTML = `<thead><tr>${th("site", "Site")}${th("uf", "UF")}<th>Ciclo</th><th>Datas planejadas</th>${th("sit", "Situação")}<th>Equip.</th>${th("conc", "Conclusão")}<th>Folha</th>${th("v", "Valor contrato")}${th("fat", "A faturar")}${th("pend", "Pendente")}</tr></thead><tbody>` +
+    $("#fat-site").innerHTML = `<thead><tr>${th("site", "Site")}${th("uf", "UF")}<th>Ciclo</th><th>Datas planejadas</th>${th("sit", "Situação")}<th>Equip.</th>${th("conc", "Conclusão")}<th>Folha</th>${th("v", "Total Esperado")}${th("fat", "Para medição")}${th("pend", "Pendente")}</tr></thead><tbody>` +
       us.map(u => `<tr><td><b>${esc(u.site)}</b></td><td>${esc(u.uf)}</td><td><small>${esc(u.ciclo || "")}</small></td><td><small>${u.linhas.map(r => dataBr(r.data).slice(0, 5)).filter(Boolean).join(", ")}</small></td>` +
         `<td>${pillSit(u.sit)}</td><td>${u.equip_cad ? (u.equip_fin || 0) + "/" + u.equip_cad : "—"}</td><td>${u.sit === "Finalizada" ? dataBr(dataExec(u)) : ""}</td><td>${esc(u._folha)}</td>` +
         `<td class="num">${u._v == null ? `<span class="tag alerta">sem valor na Planta</span>` : brl(u._v)}</td><td class="num"><b>${u._fat ? brl(u._fat) : ""}</b></td><td class="num">${u._pend ? brl(u._pend) : ""}</td></tr>`).join("") +
-      `<tr class="total"><td colspan="8">Total (${us.length} sites · ${nFin} a faturar)</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td class="num">${brl(pend)}</td></tr></tbody>`;
+      `<tr class="total"><td colspan="8">Total (${us.length} sites · ${nFin} para medição)</td><td class="num">${brl(tot)}</td><td class="num">${brl(fat)}</td><td class="num">${brl(pend)}</td></tr></tbody>`;
     $$("#fat-site th.ord").forEach(t => t.addEventListener("click", () => { const c = t.dataset.col; ORD_FAT = { col: c, dir: ORD_FAT.col === c ? -ORD_FAT.dir : (c === "v" || c === "fat" || c === "pend" ? -1 : 1) }; desenharFaturamento(); }));
-    $("#fat-nota").textContent = (F.folha ? "Folha " + folhaRot(F.folha) + ": um site conta 1 vez; a faturar = 100% com conclusão dentro da folha." : "Período: " + mesRot(F.mes) + ".") +
-      " Valor = soma do Total Esperado da aba Planta. Parcial não fatura." + (semV.length ? " Sem valor na Planta: " + semV.map(u => u.site).join(", ") + "." : "");
+    $("#fat-nota").textContent = (F.folha ? "Folha " + folhaRot(F.folha) + ": um site conta 1 vez; para medição = 100% com conclusão dentro da folha." : "Período: " + mesRot(F.mes) + ".") +
+      " Valor = soma do Total Esperado da aba Planta. Parcial não entra na medição." + (semV.length ? " Sem valor na Planta: " + semV.map(u => u.site).join(", ") + "." : "");
     $("#bt-fat-xlsx").onclick = () => {
       if (!window.XLSX || !XLSX.utils) return;
       const dados = us.map(u => ({ Site: u.site, UF: u.uf, Ciclo: u.ciclo || "", "Datas planejadas": u.linhas.map(r => dataBr(r.data)).filter(Boolean).join(", "), "Situação": u.sit,
         "Equip. feitos": +u.equip_fin || 0, "Equip. inventário": +u.equip_cad || 0, "Conclusão": u.sit === "Finalizada" ? dataBr(dataExec(u)) : "", Folha: u._folha,
-        "Valor contrato": u._v, "A faturar": u._fat, Pendente: u._pend }));
+        "Total Esperado": u._v, "Para medição": u._fat, Pendente: u._pend }));
       const wb = XLSX.utils.book_new(), ws = XLSX.utils.json_to_sheet(dados);
       XLSX.utils.book_append_sheet(wb, ws, "Faturamento");
       XLSX.writeFile(wb, `Faturamento_Claro_Arcon_${F.folha ? "folha_" + F.folha : F.mes}.xlsx`);
