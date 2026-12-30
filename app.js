@@ -754,7 +754,9 @@
         const tr = !rpI && st !== "Finalizado" && st !== "Congelado" && u.troca && r.data === u.ultData ? u.troca : null;   // técnico que vai (editado)
         const edit = ehAdmin() && !rpI && (st === "A fazer" || st === "Em andamento") && u.mes && r.data === u.ultData
           ? `<button class="bt-edit" data-rep="${esc(u.mes + "|" + u.ciclo + "|" + u.site)}" title="Editar: técnico que vai / data">✏️</button>` : "";
-        return `<div class="cal-it ${rpI ? (novo ? "s-rep" : "s-rep-ant") : CLS_AG[st]}${edit ? " com-edit" : ""}" title="${esc(tr ? tit + " · técnico que vai: " + tr.tecnico + " (por " + (tr.por || "—") + ")" : tit)}">${edit}${rpI ? (novo ? "🔁" + ICO_VAL[stVal(rpI)] + " " + esc(r.site) : esc(r.site) + " → " + dd(rpI.nova_data)) + (novo ? `<small class="rep-por">por ${esc(nomeCurto(rpI.por))}</small>` : "") : esc(r.site) + (tr ? `<small class="rep-por">👷 ${esc(nomeCurto(tr.tecnico))}</small>` : "")}</div>` +
+        // NOVO (30/12/2026): parte feita NESTE dia (equipamentos com Data Fim = dia do agendamento)
+        const fd = +r.feitos_dia || 0, fdTxt = fd && st !== "Finalizado" ? `<small class="feito-dia">✓ ${fd} feito${fd > 1 ? "s" : ""} no dia</small>` : "";
+        return `<div class="cal-it ${rpI ? (novo ? "s-rep" : "s-rep-ant") : CLS_AG[st]}${edit ? " com-edit" : ""}${fdTxt ? " tem-feito" : ""}" title="${esc((tr ? tit + " · técnico que vai: " + tr.tecnico + " (por " + (tr.por || "—") + ")" : tit) + (fd ? " · " + fd + " equipamento(s) feito(s) neste dia" : ""))}">${edit}${rpI ? (novo ? "🔁" + ICO_VAL[stVal(rpI)] + " " + esc(r.site) : esc(r.site) + " → " + dd(rpI.nova_data)) + (novo ? `<small class="rep-por">por ${esc(nomeCurto(rpI.por))}</small>` : "") : esc(r.site) + (tr ? `<small class="rep-por">👷 ${esc(nomeCurto(tr.tecnico))}</small>` : "")}${fdTxt}</div>` +
           (st === "Atrasado" && !r._replan && u.mes ? btRep(u) : ""); }).join("");
       h += `<div class="cal-dia${d === hoje ? " hoje" : ""}${d === DIA_SEL ? " sel" : ""}" data-dia="${d}"><div class="cal-num"><span>${+d.slice(8)}${(d === dias[0] || d.slice(8) === "01") ? `<em class="cal-mes">${MESES_ROT[+d.slice(5, 7) - 1].slice(0, 3)}</em>` : ""} <small class="so-cel">${wd}</small></span>${rs.length ? `<small>${fin}/${rs.length}</small>` : ""}</div>${itens}${rs.length > 4 ? `<div class="cal-mais">+${rs.length - 4}</div>` : ""}</div>`;
     });
@@ -1001,7 +1003,8 @@
     ["pct_equip", h => h === "% equipamentos"], ["equip_faltando", h => h === "equipamentos faltando"],
     ["data_conclusao", h => h === "data conclusao"],
     ["executores", h => h === "executores"], ["executores_pend", h => h === "executores pendentes"],
-    ["valor", h => h === "valor (planta)" || h === "valor contrato (planta)" || h === "valor"]
+    ["valor", h => h === "valor (planta)" || h === "valor contrato (planta)" || h === "valor"],
+    ["feitos_dia", h => h === "feitos no dia"]
   ];
   const DATAS = ["data", "inicio", "fim", "data_conclusao"];
   function paraIso(v) {
